@@ -66,3 +66,6 @@ The CI workflow runs on pushes and pull requests. Newly added game modules expor
 Online simulation is one authoritative process. Optional checkpointing is **not** horizontal scaling or hot recovery: set `PARTYGRID_DB_PATH` to a private writable persistent file path to opt in. Render Free storage can disappear on restart, so durable recovery requires a persistent volume or future external store. Free compute, idle sleep and internet latency still apply. No cross-device account/cloud profile sync; local browser stats are per device. Physical mobile/TV touch, FPS, and same-Wi-Fi Chromium/Android connections need real-device playtests. Loopback network and native Canvas checks do not prove hardware performance.
 
 Original game visuals and rules. MIT license; preserve QR-LICENSE.txt for the bundled QR implementation. No branded game assets.
+
+## One-command LAN installers
+Host on your own Windows PC or Android (Termux), with automatic Git/Python setup and a permanent `partygrid` start/stop command. [See installation guide and copy-paste commands](installers/README.md). Online private rooms and browser Local Play remain unchanged.
