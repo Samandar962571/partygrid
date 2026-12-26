@@ -1,5 +1,5 @@
 """PartyGrid V8.1 cloud transport. Existing server.py remains the dependency-free LAN entry point."""
-import asyncio, functools, json, os, threading, time, contextlib
+import asyncio, functools, json, os, threading, time, contextlib, re, secrets
 from pathlib import Path
 from urllib.parse import urlparse
 from aiohttp import web, WSMsgType
@@ -7,8 +7,8 @@ import server as g
 
 LIMIT=16000
 MAX_STREAMS=96
-STATIC={'index.html','tv.html','tv.js','tv.css','style.css','app.js','art.js','extra_drive.js','extra_table.js','extra_party.js','platform_art.js','v7_party.js','v7_table.js','v7_sports.js','v7_ui.js','v8_table.js','v8_stack.js','v8_bump.js','manifest.webmanifest','sw.js','icon.svg','icon-192.png','icon-512.png'}
-MIME={'.js':'application/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.png':'image/png'}
+STATIC={'index.html','tv.html','tv.js','tv.css','style.css','app.js','art.js','extra_drive.js','extra_table.js','extra_party.js','platform_art.js','v7_party.js','v7_table.js','v7_sports.js','v7_ui.js','v8_table.js','v8_stack.js','v8_bump.js','manifest.webmanifest','sw.js','icon.svg','icon-192.png','icon-512.png','local_p2p.js','local_worker.js','local-engine.zip'}
+MIME={'.js':'application/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml','.webmanifest':'application/manifest+json','.png':'image/png','.zip':'application/zip'}
 STATIC_ROUTES={'/':'index.html','/tv':'tv.html','/tv/':'tv.html'}
 SAFE_PEER_FIELDS={'id','name','avatar','color','score','alive','finished','team','bot','ready'}
 SLOW_MODES={'cards','bingo','ludo','chess','memory','trivia','mines','draw','relay'}
@@ -47,7 +47,7 @@ async def api_state(request):
     s=state(request.query.get('code',''),request.headers.get('X-Party-Token',''),request.query.get('view',''),True,request.host)
     return response(s if s else {'error':'Room or session expired'},200 if s else 404)
 async def catalog(request):return response(g.MODES)
-async def health(request):return response({'ok':True,'transport':'websocket-v8.1'})
+async def health(request):return response({'ok':True,'transport':'websocket-v8.1','local_transport':'webrtc-browser-v9'})
 @functools.lru_cache(maxsize=64)
 def make_qr(url):
     qr=g.QRCode(None,g.QRErrorCorrectLevel.M);qr.addData(url);qr.make();n=qr.getModuleCount()
@@ -130,10 +130,82 @@ async def websocket(request):
         with contextlib.suppress(Exception):await ws.close()
     return ws
 
+async def local_signal(request):
+    """Rendezvous only. Never receives room passwords, game state or game input."""
+    origin=request.headers.get('Origin','')
+    if origin and urlparse(origin).netloc.lower()!=request.host.lower():raise web.HTTPForbidden()
+    registry=request.app['local_signals'];clients=request.app['signal_clients']
+    if len(clients)>=192:raise web.HTTPServiceUnavailable()
+    ws=web.WebSocketResponse(max_msg_size=24000,compress=False)
+    clients.add(ws);room=None;peer=None;role=None
+    try:
+        await ws.prepare(request)
+        first=await asyncio.wait_for(ws.receive(),timeout=10)
+        if first.type!=WSMsgType.TEXT:return ws
+        hello=json.loads(first.data)
+        if not isinstance(hello,dict):return ws
+        code=str(hello.get('code','')).upper();role=hello.get('type')
+        if not re.fullmatch('[A-Z2-9]{6}',code):
+            await ws.send_json({'type':'error','error':'Enter a valid six-character Local room code'});return ws
+        if role=='host':
+            if code in registry or len(registry)>=64:
+                await ws.send_json({'type':'error','error':'Local room already registered or signaling server full'});return ws
+            room={'host':ws,'peers':{},'code':code};registry[code]=room
+            await ws.send_json({'type':'registered','code':code})
+        elif role=='join':
+            room=registry.get(code)
+            if not room or room['host'].closed:
+                await ws.send_json({'type':'error','error':'Local room is not available. Ask the host to keep the tab open.'});return ws
+            if len(room['peers'])>=16:
+                await ws.send_json({'type':'error','error':'Local signaling room full'});return ws
+            peer=secrets.token_urlsafe(9);room['peers'][peer]=ws
+            await ws.send_json({'type':'joined','peer':peer})
+            await room['host'].send_json({'type':'peer_join','peer':peer})
+        else:return ws
+        count=0;window=time.monotonic()
+        async for msg in ws:
+            if msg.type!=WSMsgType.TEXT:continue
+            now=time.monotonic()
+            if now-window>=1:count=0;window=now
+            count+=1
+            if count>90:await ws.close(code=1008);break
+            try:m=json.loads(msg.data)
+            except ValueError:continue
+            if not isinstance(m,dict) or m.get('type') not in ('offer','answer','ice'):continue
+            typ=m['type']
+            if typ in ('offer','answer'):
+                value=m.get('description')
+                if not isinstance(value,dict) or value.get('type')!=typ or not isinstance(value.get('sdp'),str) or len(value['sdp'])>18000:continue
+                body={'type':typ,'description':{'type':typ,'sdp':value['sdp']}}
+            else:
+                value=m.get('candidate')
+                if not isinstance(value,dict) or not isinstance(value.get('candidate'),str) or len(value['candidate'])>2048:continue
+                body={'type':typ,'candidate':{k:value[k] for k in ('candidate','sdpMid','sdpMLineIndex','usernameFragment') if k in value}}
+            if role=='host':
+                key=str(m.get('peer',''));dest=room['peers'].get(key)
+                if dest and not dest.closed and typ!='answer':
+                    with contextlib.suppress(ConnectionError):await dest.send_json({**body,'peer':key})
+            elif role=='join' and not room['host'].closed and typ!='offer':
+                with contextlib.suppress(ConnectionError):await room['host'].send_json({**body,'peer':peer})
+    except (asyncio.TimeoutError,ConnectionError,ValueError,TypeError):pass
+    finally:
+        clients.discard(ws)
+        if room:
+            if role=='host' and room.get('host') is ws:
+                if registry.get(room['code']) is room:registry.pop(room['code'],None)
+                for p in list(room['peers'].values()):
+                    with contextlib.suppress(Exception):await p.close()
+            elif peer:
+                room['peers'].pop(peer,None)
+                if not room['host'].closed:
+                    with contextlib.suppress(Exception):await room['host'].send_json({'type':'peer_signal_closed','peer':peer})
+        with contextlib.suppress(Exception):await ws.close()
+    return ws
+
 def create_app():
     app=web.Application(client_max_size=LIMIT)
-    app['streams']=set()
-    app.router.add_post('/api',api_post);app.router.add_get('/api/state',api_state);app.router.add_get('/api/catalog',catalog);app.router.add_get('/api/qr',qr);app.router.add_get('/health',health);app.router.add_get('/ws',websocket);app.router.add_get('/{tail:.*}',static)
+    app['streams']=set();app['local_signals']={};app['signal_clients']=set()
+    app.router.add_post('/api',api_post);app.router.add_get('/api/state',api_state);app.router.add_get('/api/catalog',catalog);app.router.add_get('/api/qr',qr);app.router.add_get('/health',health);app.router.add_get('/ws',websocket);app.router.add_get('/local-signal',local_signal);app.router.add_get('/{tail:.*}',static)
     return app
 if __name__=='__main__':
     threading.Thread(target=g.loop,daemon=True).start()
