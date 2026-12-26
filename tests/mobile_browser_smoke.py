@@ -45,6 +45,17 @@ try:
   j=page.locator('#joystick').bounding_box();assert j and j['x']>=0 and j['y']+j['height']<=size['viewport'][1]+2
   page.touchscreen.tap(j['x']+j['width']*.75,j['y']+j['height']*.5)
   action('lobby');page.locator('#lobby').wait_for(state='visible')
+  # Android can retain a stale visual viewport height after entering fullscreen.
+  # Verify the entire Sky Stack joystick, Drop and Rotate controls still fit.
+  action('start',mode='stack');state_mode('stack')
+  page.evaluate("document.documentElement.style.setProperty('--pg-vh','440px')")
+  page.wait_for_timeout(160)
+  for selector in ('#joystick','#stack-drop','#action'):
+   box=page.locator(selector).bounding_box()
+   assert box and box['x']>=0 and box['y']>=0 and box['x']+box['width']<=804 and box['y']+box['height']<=360,(selector,box)
+  page.screenshot(path=str(shots/'stack-controls.png'))
+  page.evaluate('syncViewport()')
+  action('lobby');page.locator('#lobby').wait_for(state='visible')
   for mode in ['bingo','hockey','chess','cards','trivia','mines','draw']:
    action('start',mode=mode);size=state_mode(mode)
    assert not size['movement'],mode
