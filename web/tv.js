@@ -53,13 +53,14 @@ function fit(){
 }
 function render(){
  if(!S)return;var i,p,n=S.players.length,d=S.data||{},isLobby=S.phase==='lobby';
- show('lobby',isLobby);show('game',!isLobby);text('connection','Room '+S.code+' · TV display');
+ show('lobby',isLobby);show('game',!isLobby);text('connection',(window.PartyGridLocal?'LAN':'ONLINE')+' · Room '+S.code+' · TV display');
  if(isLobby){if((location.hostname==='localhost'||location.hostname==='127.0.0.1')&&S.lan_urls&&S.lan_urls.length){var phoneURL=S.lan_urls[0]+'/?room='+S.code+'&controller=1';if($('invite').textContent!==phoneURL){text('invite',phoneURL);$('qr').src='/api/qr?url='+encodeURIComponent(phoneURL)}}var key=n+':'+S.format+':'+S.round_count;var html=roster(S.players,false);if(lastRosterHTML!==html){$('roster').innerHTML=html;lastRosterHTML=html}text('num',n+'/8 phones connected');$('format').value=S.format;$('rounds').value=String(S.round_count);if(key!==lastLobby){lastLobby=key;catalogOptions()}return}
  lastLobby='';text('gamename',catalog[S.mode]?catalog[S.mode][0]+' · Room '+S.code:S.mode);text('timer',S.phase==='results'?'ROUND OVER':Math.ceil(S.mode==='tag'?(d.boom||0):S.seconds)+'s');var scores=roster(S.players,true);if(lastScoreHTML!==scores){$('scores').innerHTML=scores;lastScoreHTML=scores}
  show('results',S.phase==='results');if(S.phase==='results'){text('resultname',S.message||'Round complete');var names=[];for(i=0;i<S.players.length;i++)if((S.mvp||[]).indexOf(S.players[i].id)>=0)names.push(S.players[i].name);text('tv-mvp',names.length?'MVP: '+names.join(' / '):'');show('next',!!S.tournament&&!S.tournament.winner);text('restart',S.tournament?'RESTART TOURNAMENT':'RESTART')}
  fit()
 }
-var tvSocket=null,tvStreamTried=false,tvRetryAt=0;
+var tvSocket=null,tvStreamTried=false,tvRetryAt=0,tvCanStream=false;
+if(window.PartyGridLocal)request('GET','/health',null,function(err,data){if(!err&&data.transport&&String(data.transport).indexOf('websocket')>=0)tvCanStream=true});
 function tvStream(){
  var sock,finished=false,established=false,timer=null,pingTimer=null;
  function fallback(){if(finished)return;finished=true;clearTimeout(timer);clearInterval(pingTimer);if(tvSocket===sock)tvSocket=null;tvRetryAt=established?Date.now()+3500:Number.POSITIVE_INFINITY;if(session&&!closed)window.setTimeout(poll,200)}
@@ -71,7 +72,7 @@ function tvStream(){
 }
 function poll(){
  if(!session||closed)return;
- if(window.WebSocket&&location.protocol==='https:'&&Date.now()>=tvRetryAt){tvStream();return}
+ if(window.WebSocket&&(location.protocol==='https:'||tvCanStream)&&Date.now()>=tvRetryAt){tvStream();return}
  var began=Date.now();request('GET','/api/state?view=tv&code='+encodeURIComponent(session.code),null,function(err,data){
   if(!session||closed)return;if(err){error(err);window.setTimeout(poll,800);return}
   error('');S=data;if(data.catalog)catalog=data.catalog;render();lastPoll=Date.now()-began;window.setTimeout(poll,S.phase==='playing'?(('cards bingo ludo chess'.indexOf(S.mode)>=0)?Math.max(90,180-lastPoll):Math.max(45,100-lastPoll)):250)
