@@ -68,14 +68,14 @@ def start(r):
     d=r['data'];d.update(map=mapid,mapName=spec['name'],cols=COLS,rows=ROWS,cw=CW,ch=CH,x0=X0,y0=Y0,
         tiles=[None]*(COLS*ROWS),walls=walls,blocked=sorted(blocked),bumpers=movers,pickups=[],
         elapsed=0.0,powerups=power,seed=secrets.randbits(32),pickupSeq=0,pickupClock=4.5,effects=[],
-        tagLocks={},teamMode=r.get('format')=='teams')
+        tagLocks={},zones=[dict(x=480,y=278,r=65,owner=None,charge=0.,cooldown=0.)],teamMode=r.get('format')=='teams')
     for i,p in enumerate(players(r)):
         x,y=center(*STARTS[i%len(STARTS)])
         # All configured spawn cells are free, with an extra defensive fallback.
         if not _free(d,x,y):
             x,y=next((center(gx,gy) for gy in range(ROWS) for gx in range(COLS) if _free(d,*center(gx,gy))),center(1,1))
         p.update(x=x,y=y,vx=0.,vy=0.,heading=0. if x<X0+COLS*CW/2 else math.pi,
-            score=0,painted=0,tags=0,popCooldown=0.,popFlash=0.,wideTime=0.,zoomTime=0.,
+            score=0,painted=0,tags=0,zonePoints=0,trail=[],trailClock=0.0,popCooldown=0.,popFlash=0.,wideTime=0.,zoomTime=0.,
             feedback='',feedbackTime=0.,bumpFlash=0.,mapName=d['mapName'],powerups=power,alive=True,finished=False)
         _paint(r,p,x,y,34)
     if power:
@@ -106,7 +106,7 @@ def _scores(r):
     for p in players(r):
         p['painted']=counts.get(p['id'],0)
         # Limit collision bonuses so circling to claim tiles remains meaningful.
-        p['score']=p['painted']+min(6,p['tags'])*3
+        p['score']=p['painted']+min(6,p['tags'])*3+p['zonePoints']
 
 def _spawn(r):
     d=r['data'];seq=d['pickupSeq'];d['pickupSeq']+=1
@@ -162,8 +162,25 @@ def _step(r,dt):
                 if p['bumpFlash']<=0:_feedback(p,'BOING!',.45);_fx(d,p['x'],p['y'],p['color'],'bounce',.38)
                 p['bumpFlash']=.14
         _paint(r,p,p['x'],p['y'],54 if p['wideTime']>0 else 0)
+        p['trailClock']+=dt
+        if p['trailClock']>=.12:
+            p['trailClock']=0
+            if math.hypot(p['vx'],p['vy'])>30:p['trail']=(p['trail']+[[round(p['x'],1),round(p['y'],1)]])[-5:]
+            elif p['trail']:p['trail'].pop(0)
         for q in d['pickups'][:]:
             if math.hypot(q['x']-p['x'],q['y']-p['y'])<32:_collect(r,p,q)
+    # Capture a marked paint zone by being its sole occupant for 1.4 seconds.
+    for z in d['zones']:
+        z['cooldown']=max(0,z['cooldown']-dt)
+        if z['cooldown']>0:continue
+        members=[p for p in ps if math.hypot(p['x']-z['x'],p['y']-z['y'])<z['r']]
+        if len(members)!=1:z.update(owner=None,charge=0.);continue
+        p=members[0]
+        if z['owner']!=p['id']:z.update(owner=p['id'],charge=0.)
+        z['charge']+=dt
+        if z['charge']>=1.4:
+            p['zonePoints']+=4;z.update(cooldown=6.,charge=0.)
+            _feedback(p,'ZONE +4!',.9);_fx(d,z['x'],z['y'],p['color'],'star',.8)
     # Pairwise soft contact tags; equal-speed friends both bounce, but a tag
     # point goes to the faster rolling toy. No player is harmed or removed.
     for i,p in enumerate(ps):

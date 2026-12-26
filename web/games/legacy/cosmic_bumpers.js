@@ -45,6 +45,14 @@ function draw(ctx,S,positions,time){
      else dot(x+cw/2,y+ch/2,1.3,'rgba(255,255,255,.19)');
    }
  }
+ function zones(){
+   var a=d.zones||[],z,k,p;
+   for(k=0;k<a.length;k++){
+     z=a[k];p=pBy[z.owner];dot(z.x,z.y,z.r,'rgba(14,23,53,.28)',z.cooldown>0?'#8699b4':'#fff0a3',3);
+     if(z.charge>0){ctx.beginPath();ctx.arc(z.x,z.y,z.r+4,-Math.PI/2,-Math.PI/2+TAU*Math.min(1,z.charge/1.4));ctx.strokeStyle=p?colorFor(p):'#fff0a3';ctx.lineWidth=6;ctx.stroke()}
+     rr(z.x-39,z.y-z.r-17,78,20,5,theme.panel);label(z.cooldown>0?'RECHARGE':'ZONE +4',z.x,z.y-z.r-7,12,theme.ink);
+   }
+ }
  function walls(){
    var a=d.walls||[],k,b,col,u,v;
    for(k=0;k<a.length;k++){
@@ -135,12 +143,14 @@ function draw(ctx,S,positions,time){
    rr(707,8,240,40,10,theme.panel,theme.edge,1.8);
    if(me)label('POP '+(me.popCooldown>.1?Math.ceil(me.popCooldown)+'s':'READY')+' · '+me.score+' pts',827,28,16,theme.ink);
    else label(goal,827,28,16,theme.ink);
-   var help=me?'TILES '+(me.painted||0)+'   TAGS '+(me.tags||0)+'   +3/tag (max 6)':'ROLL TO PAINT · POP A RING · SOFT BUMP TAGS';
+   var help=me?'TILES '+(me.painted||0)+'   TAGS '+(me.tags||0)+'   ZONE +'+(me.zonePoints||0):'ROLL TO PAINT · POP A RING · SOFT BUMP TAGS';
    label(help,260,519,15,theme.ink);
    if(d.powerups===false)label('CLASSIC MODE · NO PICKUPS',748,519,15,theme.ink);
    else label('RAINBOW = wider paint   BATTERY = refill   STAR = zoom',729,519,14,theme.ink);
  }
- ctx.save();ctx.clearRect(0,0,W,H);background();floor();walls();bumpers();pickups();effects();
+ ctx.save();ctx.clearRect(0,0,W,H);background();floor();zones();
+ for(i=0;i<ps.length;i++){var trail=ps[i].trail||[];for(var j=0;j<trail.length;j++){ctx.save();ctx.globalAlpha=.13+j*.09;dot(trail[j][0],trail[j][1],7+j,colorFor(ps[i]));ctx.restore()}}
+ walls();bumpers();pickups();effects();
  for(i=0;i<ps.length;i++)toy(ps[i]);
  hud();ctx.restore();
 }
@@ -148,8 +158,8 @@ function hint(S){
  var d=S.data||{},ps=S.players||[],me=null,k;
  for(k=0;k<ps.length;k++)if(ps[k].id===S.you)me=ps[k];
  if(S.phase==='results')return S.message||'Color party complete!';
- if(!me)return 'Roll tiles to paint · Pop a ring · Soft bumper tags add points';
- return 'Tiles '+(me.painted||0)+' · Tags '+(me.tags||0)+' · '+(me.popCooldown>.1?'Pop '+Math.ceil(me.popCooldown)+'s':'POP READY!')+(me.feedbackTime>.1&&me.feedback?' · '+me.feedback:'');
+ if(!me)return 'Roll tiles · Pop a ring · Hold the central zone for bonus points';
+ return 'Tiles '+(me.painted||0)+' · Zone +'+(me.zonePoints||0)+' · Tags '+(me.tags||0)+' · '+(me.popCooldown>.1?'Pop '+Math.ceil(me.popCooldown)+'s':'POP READY!')+(me.feedbackTime>.1&&me.feedback?' · '+me.feedback:'');
 }
 function actionLabel(S){
  var ps=S.players||[],i,p;

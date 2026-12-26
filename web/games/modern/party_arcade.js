@@ -5,10 +5,10 @@ const W=960,H=540,PI=Math.PI,TW=PI*2,cos=Math.cos,sin=Math.sin;
 const me=S=>S.players?.find(p=>p.id===S.you);
 function hint(S){
  const p=me(S),out=p&&!p.alive;
- if(S.mode==='clash')return out?'Out of the ring! Watch the final.':p?.party_boost?'CHARGED! Your next bump is a super pulse.': 'Stay on the bouncy ring. Tap BUMP; grab yellow charge stars for a super pulse!';
- if(S.mode==='trails')return out?'Cycle out! Watch the finish.': 'Steer your moving cycle. Avoid all glowing trails. HOP jumps one tile; it recharges in 6s.';
+ if(S.mode==='clash')return out?'Out of the ring! Watch the final.':p?.party_boost?'CHARGED! Your next bump is a super pulse.': 'Stay on the bouncy ring. Tap BUMP; grab yellow charge stars. DODGE avoids a pulse!';
+ if(S.mode==='trails')return out?'Cycle out! Watch the finish.': 'Steer your moving cycle. Avoid all glowing trails. HOP jumps one tile. Pick up cyan shields and golden boosts!';
  if(S.data?.gems?.some(g=>g.value===7))return 'JACKPOT CRYSTAL IS HERE! Grab it quickly for 7 points!';
- return 'Collect crystals. Gold = 3, pink jackpot = 7. Dash through a changing maze!';
+ return 'Collect crystals. Gold = 3, pink jackpot = 7. Chain 3 for a combo bonus!';
 }
 function actionLabel(S){const p=me(S),label=S.mode==='clash'?(p?.party_boost?'SUPER!':'BUMP'):S.mode==='trails'?'HOP':'DASH';return p?.party_cd>0?label+' '+p.party_cd.toFixed(1)+'s':label+'!';}
 function draw(ctx,S,positions={},time=0){
@@ -78,6 +78,7 @@ function draw(ctx,S,positions={},time=0){
     line([[x-arm,yy+step],[x-11,yy-10],[x,yy-12],[x+11,yy-10],[x+arm,yy-step]],c,4.5);
     circle(x-arm,yy+step,5,'#fff5de','#203b5b',1.5);circle(x+arm,yy-step,5,'#fff5de','#203b5b',1.5);
     face(x,yy-21,16,c,p.party_fx||0, sin(time*3.1+p.x*.08)>.996,hit);
+    if((p.party_dodge||0)>0)circle(x,y,28,null,'#e7fcff',3);
     if(p.party_boost){glow(x,yy-40,25,'#ffd56a88');star(x,yy-40,11,'#ffdc6e','#653f2e')}
     if(hit){for(let n=0;n<3;n++){const a=time*7+n*TW/3;star(x+cos(a)*22,yy-31+sin(a)*7,4,'#ffe190','#9d6239')}}
     if(p.id===S.you)ellipse(x,y+12,23,9,null,'#fffce9',2.5);
@@ -123,6 +124,10 @@ function draw(ctx,S,positions={},time=0){
       rect(x+1,y+1,size-2,size-2,rgba(c,.22));rr(x+3,y+3,size-6,size-6,4,rgba(c,.8),'#f7ffff78',1);
       rr(x+6,y+5,size-12,3,2,'#ffffff8c');
     }
+    const inset=(d.inset||0)*size;
+    if(inset){rect(0,0,W,inset,'#31244699');rect(0,H-inset,W,inset,'#31244699');rect(0,inset,inset,H-2*inset,'#31244699');rect(W-inset,inset,inset,H-2*inset,'#31244699');rr(inset,inset,W-2*inset,H-2*inset,6,null,'#f7adcd',3);}
+    for(const item of d.trail_items||[]){const x=item.cell%cols*size+size/2,y=Math.floor(item.cell/cols)*size+size/2;
+      circle(x,y,size*.42,item.kind==='shield'?'#8eefff':'#ffe393','#effbff',1.5);text(item.kind==='shield'?'S':'H',x,y,11,'#223650');}
     rr(3,3,W-6,H-6,13,null,'#9bd8ef',4);
     for(let i=0;i<12;i++){let x=12+i*85;rr(x,3,33,4,2,i%2?'#f29ed5':'#53e6e8');rr(x,H-6,33,3,2,i%2?'#53e6e8':'#f29ed5')}
     particles();badge('LIGHT CIRCUIT  ·  '+ps.filter(p=>p.alive).length+' / '+ps.length,480,23,'#b3ebfd',223);
@@ -141,7 +146,7 @@ function draw(ctx,S,positions={},time=0){
       // Tiny pilot visible on top of the steering deck.
       face(x-2,yy-8,9,c,p.trail_dx||0,sin(time*2.9+x*.07)>.996);
       if(p.id===S.you)rr(x-21,yy-22,42,43,10,null,'#fffce9',2);
-      meter(p,x,y+17,28,6,c);name(p,x,yy-30);
+      if(p.trail_shield)circle(x,yy,20,null,'#8cffff',2.5);meter(p,x,y+17,28,6,c);name(p,x,yy-30);
     }
   }
   function crystal(x,y,val,t,ttl){
@@ -166,7 +171,7 @@ function draw(ctx,S,positions={},time=0){
     circle(x,yy-12,17,'#163957');circle(x,yy-12,14.7,c,'#edfaff',2);
     face(x,yy-12,11.8,c,p.party_fx||0,sin(time*3.7+x*.09)>.997,pop);
     rr(x-6,yy+5,12,5,2.5,'#fff6de','#365166',1);
-    if(p.id===S.you)ellipse(x,y+12,22,8,null,'#fffce7',2.4);meter(p,x,y+21,34,2.5,c);name(p,x,yy-35);
+    if(p.id===S.you)ellipse(x,y+12,22,8,null,'#fffce7',2.4);if((p.gem_combo||0)>1)text('×'+p.gem_combo,x,y+31,12,'#fff2c1');meter(p,x,y+21,34,2.5,c);name(p,x,yy-35);
   }
   function gems(){
     base('#80aab3','#455d99');

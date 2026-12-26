@@ -6,49 +6,64 @@ from aiohttp import web, WSMsgType
 from . import engine as g,runtime,__version__
 from .assets import resolve_asset,mime
 from .qrencoder import QRCode,QRErrorCorrectLevel
+from .access import AdmissionGuard,Limited
 
 LIMIT=80000
 MAX_STREAMS=96
-SAFE_PEER_FIELDS={'id','name','avatar','color','score','alive','finished','team','bot','ready'}
 SLOW_MODES={'cards','bingo','ludo','chess','memory','trivia','mines','draw','relay'}
 
 def dumps(obj):return json.dumps(obj,separators=(',',':'),ensure_ascii=False)
 def response(obj,status=200):
     return web.Response(text=dumps(obj),content_type='application/json',headers={'Cache-Control':'no-store'},status=status)
-def apply(a):
+def apply(a,source=None):
     if not isinstance(a,dict):raise ValueError('Invalid request')
-    with runtime.lock:return g.api(a)
+    with runtime.lock:return g.api(a,source=source)
 
 def state(code,token,view='',initial=False,host=''):
     with runtime.lock:
-        r=g.rooms.get(code);p=g.auth(r,token)
-        if not p:return None
-        p['last']=g.now();g.finalize(r)
-        s=g.snapshot(r,p)
-        if not initial:s.pop('catalog',None);s.pop('pack_catalog',None)
-        if s['phase']!='lobby':
-            s.pop('game_config',None);s.pop('chat',None);s.pop('votes',None)
-            if s.get('tournament'):s['tournament']={k:v for k,v in s['tournament'].items() if k!='history'}
-        if view=='tv':
-            s.pop('chat',None);s.pop('votes',None)
-        if s.get('controller') and s['phase']!='lobby':
-            s['players']=[q if q['id']==s['you'] else {k:v for k,v in q.items() if k in SAFE_PEER_FIELDS} for q in s['players']]
+        s=g.transport_state(code,token,view,initial)
+        if s is None:return None
     if host.split(':')[0] in ('localhost','127.0.0.1'):
         port=host.rsplit(':',1)[-1] if ':' in host else os.environ.get('PORT','8765')
         s['lan_urls']=[f'http://{ip}:{port}' for ip in runtime.lan_ips()]
     return s
 
+def request_source(request):
+    peer=request.transport.get_extra_info('peername') if request.transport else None
+    return runtime.client_source(peer[0] if peer else request.remote,request.headers,proxy=True)
+
+def delta_frame(previous,current,base,rev):
+    """Patch already-redacted snapshots; no patch can read the engine room."""
+    old,cur=previous.get('data',{}),current.get('data',{})
+    return {'type':'delta','base':base,'rev':rev,
+        'set':{k:v for k,v in current.items() if k!='data' and (k not in previous or previous[k]!=v)},
+        'remove':[k for k in previous if k!='data' and k not in current],
+        'dataSet':{k:v for k,v in cur.items() if k not in old or old[k]!=v},
+        'dataRemove':[k for k in old if k not in cur]}
+
+def delta_empty(frame):
+    return not any(frame[k] for k in ('set','remove','dataSet','dataRemove'))
+
+def metric_traffic(full,payload,delta=False):
+    with runtime.lock:g.record_traffic(len(full.encode('utf-8')),len(payload.encode('utf-8')),delta)
+
 async def api_post(request):
     try:
         raw=await request.read();a=json.loads(raw)
         if len(raw)>16000 and (not isinstance(a,dict) or a.get('op')!='content_pack'):raise ValueError('Request too large')
-        return response(apply(a))
+        return response(apply(a,request_source(request)))
+    except Limited as e:return response({'error':str(e),'retry':True},429)
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as e:return response({'error':str(e) or 'Bad request'},400)
 async def api_state(request):
-    s=state(request.query.get('code',''),request.headers.get('X-Party-Token',''),request.query.get('view',''),True,request.host)
+    s=state(request.query.get('code','').upper(),request.headers.get('X-Party-Token',''),request.query.get('view',''),request.query.get('compact')!='1',request.host)
+    if s is not None:
+        body=dumps(s);metric_traffic(body,body)
     return response(s if s else {'error':'Room or session expired'},200 if s else 404)
 async def catalog(request):return response(g.MODES)
 async def health(request):return response({'ok':True,'transport':'websocket','local_transport':'webrtc-browser','version':__version__})
+async def metrics(request):
+    with runtime.lock:m=g.metrics()
+    return response(m)
 @functools.lru_cache(maxsize=64)
 def make_qr(url):
     qr=QRCode(None,QRErrorCorrectLevel.M);qr.addData(url);qr.make();n=qr.getModuleCount()
@@ -68,10 +83,10 @@ async def websocket(request):
     # Tokens travel in the first encrypted message, never in the URL.
     origin=request.headers.get('Origin','')
     if origin and urlparse(origin).netloc.lower()!=request.host.lower():raise web.HTTPForbidden()
-    streams=request.app['streams']
-    if len(streams)>=MAX_STREAMS:raise web.HTTPServiceUnavailable()
+    streams=request.app['streams'];sources=request.app['stream_sources'];source=request_source(request)
+    if len(streams)>=MAX_STREAMS or sum(v==source for v in sources.values())>=24:raise web.HTTPServiceUnavailable()
     ws=web.WebSocketResponse(heartbeat=25,compress=True,max_msg_size=LIMIT)
-    streams.add(ws);publisher=None
+    streams.add(ws);sources[ws]=source;publisher=None
     try:
         await ws.prepare(request)
         first=await asyncio.wait_for(ws.receive(),timeout=8)
@@ -82,20 +97,40 @@ async def websocket(request):
         initial=state(code,token,view,True,request.host)
         if initial is None:
             await ws.send_str(dumps({'type':'error','error':'Room or session expired'}));await ws.close(code=1008);return ws
-        # Repeated state frames push updates without opening a new HTTP request.
-        await ws.send_str(dumps({'type':'state','state':initial}))
+        # Older clients get exactly the legacy full-frame protocol. Opt-in
+        # clients receive only viewer-redacted deltas, with a revision and a
+        # periodic full frame (also on phase/round transitions or resync).
+        delta_enabled=hello.get('delta')==1
+        rev=1;previous=initial;last_full=time.monotonic();resync_requested=False
+        first=dumps({'type':'state','state':initial,**({'rev':rev} if delta_enabled else {})})
+        await ws.send_str(first);metric_traffic(first,first)
         async def publish():
-            previous_phase=initial['phase']
+            nonlocal rev,previous,last_full,resync_requested
             while not ws.closed:
-                interval=.28 if previous_phase!='playing' else .135 if initial['controller'] else .080
+                interval=.28 if previous['phase']!='playing' else .135 if previous['controller'] else .080
+                if previous['phase']=='playing' and previous['mode'] in SLOW_MODES:interval+=.10
                 await asyncio.sleep(interval)
-                s=state(code,token,view,False,request.host)
+                resync=resync_requested;resync_requested=False
+                s=state(code,token,view,resync,request.host)
                 if s is None:
                     await ws.send_str(dumps({'type':'error','error':'Room or session expired'}));await ws.close(code=1008);return
-                previous_phase=s['phase']
-                if previous_phase=='playing' and s['mode'] in SLOW_MODES:await asyncio.sleep(.10)
-                # One latest snapshot at a time; never accumulate an unbounded send queue.
-                await asyncio.wait_for(ws.send_str(dumps({'type':'state','state':s})),timeout=5)
+                full={'type':'state','state':s}
+                if delta_enabled:full['rev']=rev+1
+                full_payload=dumps(full);payload=full_payload;is_delta=False
+                t=time.monotonic()
+                transition=any(previous.get(k)!=s.get(k) for k in ('phase','mode','round_id','spectator','controller'))
+                if delta_enabled and not transition and not resync and t-last_full<5:
+                    patch=delta_frame(previous,s,rev,rev+1)
+                    if delta_empty(patch):
+                        continue
+                    candidate=dumps(patch)
+                    if len(candidate.encode('utf-8'))<len(full_payload.encode('utf-8')):
+                        payload=candidate;is_delta=True
+                # Back-pressure: one latest snapshot at a time, no send queue.
+                await asyncio.wait_for(ws.send_str(payload),timeout=5)
+                metric_traffic(full_payload,payload,is_delta)
+                if not is_delta:last_full=t
+                rev+=1;previous=s
         publisher=asyncio.create_task(publish())
         def close_on_error(task):
             if not task.cancelled() and task.exception() is not None and not ws.closed:asyncio.create_task(ws.close())
@@ -113,11 +148,13 @@ async def websocket(request):
                 if not isinstance(m,dict):raise ValueError('Invalid message')
                 if m.get('type')=='ping':
                     await ws.send_str(dumps({'type':'pong','stamp':m.get('stamp')}));continue
+                if m.get('type')=='resync' and delta_enabled:
+                    resync_requested=True;continue
                 if m.get('type')!='op':continue
                 a=m.get('action')
                 if len(message.data.encode('utf-8'))>16000 and (not isinstance(a,dict) or a.get('op')!='content_pack'):raise ValueError('Request too large')
                 if not isinstance(a,dict) or a.get('op') in ('create','join','spectate'):raise ValueError('Invalid stream operation')
-                a={**a,'code':code,'token':token};result=apply(a)
+                a={**a,'code':code,'token':token};result=apply(a,source)
                 if m.get('rid') is not None:await ws.send_str(dumps({'type':'ack','rid':m['rid'],'result':result}))
             except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as e:
                 if isinstance(locals().get('m'),dict) and m.get('rid') is not None:await ws.send_str(dumps({'type':'ack','rid':m['rid'],'error':str(e) or 'Bad request'}))
@@ -126,7 +163,7 @@ async def websocket(request):
         if publisher:
             publisher.cancel()
             with contextlib.suppress(asyncio.CancelledError,Exception):await publisher
-        streams.discard(ws)
+        streams.discard(ws);sources.pop(ws,None)
         with contextlib.suppress(Exception):await ws.close()
     return ws
 
@@ -134,10 +171,10 @@ async def local_signal(request):
     """Rendezvous only. Never receives room passwords, game state or game input."""
     origin=request.headers.get('Origin','')
     if origin and urlparse(origin).netloc.lower()!=request.host.lower():raise web.HTTPForbidden()
-    registry=request.app['local_signals'];clients=request.app['signal_clients']
-    if len(clients)>=192:raise web.HTTPServiceUnavailable()
+    registry=request.app['local_signals'];clients=request.app['signal_clients'];sources=request.app['signal_sources'];guard=request.app['signal_guard'];source=request_source(request)
+    if len(clients)>=192 or sum(v==source for v in sources.values())>=32:raise web.HTTPServiceUnavailable()
     ws=web.WebSocketResponse(max_msg_size=24000,compress=False)
-    clients.add(ws);room=None;peer=None;role=None
+    clients.add(ws);sources[ws]=source;room=None;peer=None;role=None
     try:
         await ws.prepare(request)
         first=await asyncio.wait_for(ws.receive(),timeout=10)
@@ -148,13 +185,18 @@ async def local_signal(request):
         if not re.fullmatch('[A-Z2-9]{6}',code):
             await ws.send_json({'type':'error','error':'Enter a valid six-character Local room code'});return ws
         if role=='host':
+            try:guard.create(source,registry,time.monotonic())
+            except Limited as exc:await ws.send_json({'type':'error','error':str(exc)});return ws
             if code in registry or len(registry)>=64:
                 await ws.send_json({'type':'error','error':'Local room already registered or signaling server full'});return ws
-            room={'host':ws,'peers':{},'code':code};registry[code]=room
+            room={'host':ws,'peers':{},'code':code,'_admission_source':source};registry[code]=room
             await ws.send_json({'type':'registered','code':code})
         elif role=='join':
             room=registry.get(code)
+            try:guard.join(source,bool(room),code,time.monotonic())
+            except Limited as exc:await ws.send_json({'type':'error','error':str(exc)});return ws
             if not room or room['host'].closed:
+                guard.failed_join(source,False,code,time.monotonic())
                 await ws.send_json({'type':'error','error':'Local room is not available. Ask the host to keep the tab open.'});return ws
             if len(room['peers'])>=16:
                 await ws.send_json({'type':'error','error':'Local signaling room full'});return ws
@@ -189,7 +231,7 @@ async def local_signal(request):
                 with contextlib.suppress(ConnectionError):await room['host'].send_json({**body,'peer':peer})
     except (asyncio.TimeoutError,ConnectionError,ValueError,TypeError):pass
     finally:
-        clients.discard(ws)
+        clients.discard(ws);sources.pop(ws,None)
         if room:
             if role=='host' and room.get('host') is ws:
                 if registry.get(room['code']) is room:registry.pop(room['code'],None)
@@ -204,8 +246,8 @@ async def local_signal(request):
 
 def create_app():
     app=web.Application(client_max_size=LIMIT)
-    app['streams']=set();app['local_signals']={};app['signal_clients']=set()
-    app.router.add_post('/api',api_post);app.router.add_get('/api/state',api_state);app.router.add_get('/api/catalog',catalog);app.router.add_get('/api/qr',qr);app.router.add_get('/health',health);app.router.add_get('/ws',websocket);app.router.add_get('/local-signal',local_signal);app.router.add_get('/{tail:.*}',static)
+    app['streams']=set();app['stream_sources']={};app['local_signals']={};app['signal_clients']=set();app['signal_sources']={};app['signal_guard']=AdmissionGuard()
+    app.router.add_post('/api',api_post);app.router.add_get('/api/state',api_state);app.router.add_get('/api/catalog',catalog);app.router.add_get('/api/qr',qr);app.router.add_get('/health',health);app.router.add_get('/metrics',metrics);app.router.add_get('/ws',websocket);app.router.add_get('/local-signal',local_signal);app.router.add_get('/{tail:.*}',static)
     return app
 def run():
     threading.Thread(target=runtime.loop,daemon=True).start()

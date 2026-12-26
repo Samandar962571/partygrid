@@ -58,6 +58,7 @@ function draw(ctx,S,positions={},time=0){
    let {x,y}=get(p),a=Number.isFinite(p.heading)?p.heading:0,own=p.id===S.you;
    let color=p.color||'#58d6ff';
    ell(x+3,y+5,24*scale,14*scale,'#070b17a8');
+   if(p.drifting)dot(x,y,29,null,'#ffe48e',2);
    if(p.boostTime>0){
      glow(x-Math.cos(a)*26,y-Math.sin(a)*26,45,'#fa8b4e66');
      const ax=-Math.cos(a),ay=-Math.sin(a),f=.78+.22*Math.sin(time*23);line([[x+ax*18,y+ay*18],[x+ax*42*f,y+ay*42*f]],'#fff1acaa',7);
@@ -127,7 +128,7 @@ function draw(ctx,S,positions={},time=0){
   // Clean infield race HUD is easier to read than decorative clutter.
   rr(331,187,298,165,18,'#101d34ef','#77cee8b0',2);
   label(String(d.mapName||'Neon Circuit').toUpperCase(),480,208,21,'#b2f2ff');
-  label('RACE FOR '+total+' CHECKPOINTS',480,230,13,'#a7c2d3');
+  label(me?'LAST '+(me.lastLap||0).toFixed(1)+'s · BEST '+(me.bestLap||0).toFixed(1)+'s':'RACE FOR '+total+' CHECKPOINTS',480,230,13,'#a7c2d3');
   const leaders=[...players].sort((a,b)=>(b.score||0)-(a.score||0)).slice(0,3);
   for(let i=0;i<leaders.length;i++){
     let p=leaders[i],y=252+i*30;dot(349,y,6,p.color||'#72ddff');label(String(p.name||'Player').slice(0,11),362,y,13,'#eff8ff','left');
@@ -151,6 +152,16 @@ function draw(ctx,S,positions={},time=0){
   });
   if(me){chip('LAP '+Math.min(lapTarget,(me.lap||0)+1)+' / '+lapTarget,104,24,178,'#ffe0a4');chip(boostStatus(me),480,24,202,(me.boostCooldown||0)>.1?'#9bd3ff':'#9bffe6');chip('NEXT GATE '+((me.gate||0)+1),855,24,184,'#98f9eb');}
   else chip(d.powerups===false?'CLASSIC BOOST ONLY':'CYAN PADS REFILL BOOST',480,24,260,'#9bffe6');
+  // Small overview + concise drift indicator.
+  rr(30,340,124,86,12,'#0e1729d8','#b7e9f2a0');
+  ell(92,375,49,25,null,'#a9e7f4',7);
+  players.forEach(p=>dot(92+(p.x-CX)*.12,375+(p.y-CY)*.12,3.5,p.color||'#fff'));
+  label('CIRCUIT',92,413,11,'#b1d9f0');
+  if(me){chip('DRIFT '+Math.round((me.drift||0)*100)+'%',480,369,160,'#ffe39d');meter(411,385,138,6,me.drift||0,'#ffe39d')}
+  players.forEach(p=>(p.trail||[]).forEach((q,i)=>{
+    ctx.save();ctx.globalAlpha=.14+.05*i;ctx.translate(q[0],q[1]);ctx.rotate(q[2]||0);
+    rect(-13,-11,14,3,'#121a29');rect(-13,8,14,3,'#121a29');ctx.restore();
+  }));
   players.forEach(p=>car(p,1.0));
  }
  function turbo(){
@@ -173,10 +184,12 @@ function draw(ctx,S,positions={},time=0){
     for(let x=b.x+18;x<b.x+b.w-12;x+=19)line([[x,b.y+17],[x-6,b.y+b.h-17]],'#decaff66',3)
    });
    (d.chargePads||[]).forEach(p=>rechargePad(p,true));
+   (d.portals||[]).forEach((g,i)=>{dot(g.x,g.y,27,'#3f1b74','#cf9bff',3);dot(g.x,g.y,17,null,'#aff9f5',4);label('↗',g.x,g.y,20,'#fff');label('WARP',g.x,g.y+36,12,'#e9d5ff')});
    const holder=players.find(p=>p.id===d.holder),leader=[...players].sort((a,b)=>(b.score||0)-(a.score||0))[0];
    chip(holder?'⚡ '+String(holder.name).slice(0,18)+' HAS IT':'TURBO TAG',480,24,296,'#ffe59e');
    if(leader)chip('LEAD '+(leader.score/10).toFixed(1)+'s',108,24,180,'#c9b9ff');
    if(me)chip(boostStatus(me),852,24,186,(me.boostCooldown||0)>.1?'#9bd3ff':'#9bffe6');
+   if(holder&&me&&holder.id!==me.id){const a=get(me),b=get(holder),ang=Math.atan2(b.y-a.y,b.x-a.x);ctx.save();ctx.translate(a.x,a.y);ctx.rotate(ang);poly([[45,0],[34,-8],[34,8]],'#ffdf8b');ctx.restore()}
    if(holder&&d.lockTime>.05){const q=get(holder);dot(q.x,q.y,37,null,'#eaf7ff84',2)}
    players.forEach(p=>car(p,1.05));
  }
@@ -186,7 +199,7 @@ function draw(ctx,S,positions={},time=0){
    let stride=moving?Math.sin(time*17+(p.x||0))*.9:0;
    ell(x+3,y+6,19,13,'#09251f99');
    if(p.id===S.you)dot(x,y,24,null,'#fff4a3',3);
-   if(p.kickNear&&!(p.kickCooldown>.1)){dot(x,y,27+Math.sin(time*8)*1.8,null,'#aeffd996',2);}
+   if(p.kickNear&&!(p.kickCooldown>.1)){meter(x-16,y+18,32,4,p.shotCharge||0,'#ffef95');dot(x,y,27+Math.sin(time*8)*1.8,null,'#aeffd996',2);}
    ctx.save();ctx.translate(x,y);ctx.rotate(a);
    line([[-5,-8],[-11-stride*5,-9]],'#edecf4',5);line([[-5,8],[-11+stride*5,9]],'#edecf4',5);
    dot(-12-stride*5,-9,4,'#182438');dot(-12+stride*5,9,4,'#182438');
@@ -228,8 +241,8 @@ function draw(ctx,S,positions={},time=0){
    rr(306,7,348,40,11,'#10182bee','#809fbd',2);
    label('BLUE',359,27,17,TEAM[0]);label(d.goals?.[0]||0,428,27,28,TEAM[0]);
    label('–',480,27,23,'#a7b8c9');label(d.goals?.[1]||0,532,27,28,TEAM[1]);label('PINK',601,27,17,TEAM[1]);
-   chip('FIRST TO '+(d.goalLimit||me?.goalLimit||5),111,26,190,'#e9f7db');
-   if(me)chip(me.kickCooldown>.10?'KICK '+me.kickCooldown.toFixed(1)+'s':me.kickNear?(me.powerups&&me.kicks%3===2?'POWER KICK!':'KICK NOW!'):'GET TO THE BALL',849,26,190,me.kickNear?'#b9ffe3':'#dbe8ed');
+   chip(d.goldenGoal?'GOLDEN GOAL':'FIRST TO '+(d.goalLimit||me?.goalLimit||5),111,26,190,'#e9f7db');
+   if(me)chip(me.kickCooldown>.10?'KICK '+me.kickCooldown.toFixed(1)+'s':me.kickNear?(me.powerups&&(me.kicks%3===2||me.shotCharge>=.85)?'POWER KICK!':'KICK NOW!'):'GET TO THE BALL',849,26,190,me.kickNear?'#b9ffe3':'#dbe8ed');
    players.forEach(soccerPlayer);
    const b=d.ball;
    if(b){const x=b.x,y=b.y,speed=Math.hypot(b.vx||0,b.vy||0);
@@ -250,18 +263,19 @@ function hint(S){
  const me=(S.players||[]).find(p=>p.id===S.you),d=S.data||{};
  if(S.phase==='results')return S.message||'Round finished!';
  const fx=me?.feedbackTime>.1&&me.feedback?' · '+me.feedback:'';
- if(S.mode==='race'){let target=d.laps||me?.lapTarget||3;return me?'Gate '+((me.gate||0)+1)+' · Lap '+Math.min(target,(me.lap||0)+1)+'/'+target+(me.powerups===false?'':' · Cyan pads refill boost')+fx:'Race through numbered gates · '+target+' laps'}
+ if(S.mode==='race'){let target=d.laps||me?.lapTarget||3;return me?'Gate '+((me.gate||0)+1)+' · Lap '+Math.min(target,(me.lap||0)+1)+'/'+target+' · Drift '+Math.round((me.drift||0)*100)+'%'+(me.powerups===false?'':' · Cyan pads refill boost')+fx:'Race through numbered gates · '+target+' laps'}
  if(S.mode==='turbo')return me?(d.holder===me.id?'YOU HAVE THE SPARK!':'Catch the glowing car!')+' · Held '+((me.score||0)/10).toFixed(1)+'s'+fx:'Longest spark holder wins'+(d.powerups===false?'':' · Recharge at cyan pads');
  if(S.mode==='soccer'){
    let limit=d.goalLimit||me?.goalLimit||5;
    if(d.pause>0)return d.lastTeam>=0?(d.lastTeam===0?'BLUE':'PINK')+' GOAL!':'Kickoff!';
-   return me?(me.team===0?'Blue':'Pink')+' team · '+(me.kickNear?'TAP KICK!':'Move into the ball')+' · First to '+limit+fx:'Blue vs Pink · First to '+limit+' goals';
+   if(d.goldenGoal)return 'GOLDEN GOAL! Next score wins!'+fx;
+   return me?(me.team===0?'Blue':'Pink')+' team · '+(me.kickNear?'TAP KICK!':'Move into the ball')+' · First to '+limit+fx:d.goldenGoal?'Golden goal: next score wins!':'Blue vs Pink · First to '+limit+' goals';
  }
  return '';
 }
 function actionLabel(S){
  const p=(S.players||[]).find(x=>x.id===S.you);
- if(S.mode==='soccer')return p?.kickCooldown>.1?'KICK '+p.kickCooldown.toFixed(1)+'s':p?.powerups&&p.kicks%3===2?'POWER KICK':'KICK';
+ if(S.mode==='soccer')return p?.kickCooldown>.1?'KICK '+p.kickCooldown.toFixed(1)+'s':p?.powerups&&(p.kicks%3===2||p.shotCharge>=.85)?'POWER KICK':'KICK';
  return p?.boostCooldown>.1?'BOOST '+Math.ceil(p.boostCooldown)+'s':'BOOST';
 }
 root.ExtraDrive={draw,hint,actionLabel,modeIds};

@@ -41,7 +41,7 @@ def start(r):
         serve=random.randrange(2),ball=dict(x=0.0,y=0.0,vx=0.0,vy=0.0,flash=0.0,lastTouch=None),notice='Get ready!')
     for p in ps:
         p.update(score=0,alive=True,finished=False,vx=0.0,vy=0.0,grounded=True,jumpLatch=False,
-                 jumpBuffer=0.0,hitLock=0.0,hits=0,feedback='',feedbackTime=0.0,goalLimit=d['goalLimit'],
+                 jumpBuffer=0.0,spike=0.0,dive=0.0,skillCooldown=0.0,hitLock=0.0,hits=0,feedback='',feedbackTime=0.0,goalLimit=d['goalLimit'],
                  mapName=d['mapName'])
     _serve(r)
 
@@ -62,12 +62,13 @@ def _move(p,dt,d):
     dx=p.get('dx',0);dy=p.get('dy',0)
     p['jumpBuffer']=max(0,p.get('jumpBuffer',0)-dt)
     p['hitLock']=max(0,p.get('hitLock',0)-dt)
+    for k in ('spike','dive','skillCooldown'):p[k]=max(0,p.get(k,0)-dt)
     p['feedbackTime']=max(0,p.get('feedbackTime',0)-dt)
     if dy<-.65 and not p.get('jumpLatch'):p['jumpBuffer']=.16;p['jumpLatch']=True
     elif dy>-.35:p['jumpLatch']=False
     if p['grounded'] and p['jumpBuffer']>0:
         p['vy']=-d['jump'];p['grounded']=False;p['jumpBuffer']=0.
-    target=clamp(dx,-1,1)*250
+    target=clamp(dx,-1,1)*(365 if p['dive'] else 250)
     p['vx']+=(target-p['vx'])*(1-math.exp(-dt*(13 if abs(dx)>.1 else 19)))
     lo,hi=(PLAYER_R,NET_X-NET_W/2-PLAYER_R) if p['team']==0 else (NET_X+NET_W/2+PLAYER_R,W-PLAYER_R)
     p['x']=clamp(p['x']+p['vx']*dt,lo,hi)
@@ -94,11 +95,16 @@ def _bounce(p,b,d):
     # Centered hits still send the rally somewhere useful.
     if abs(b['vx'])<35:b['vx']=50 if p['team']==0 else -50
     p['hitLock']=.18;p['hits']+=1;d['rally']+=1;d['record']=max(d['record'],d['rally'])
+    spiking=p['spike']>0 and not p['grounded'] and b['y']<d['netTop']-BALL_R-30
+    if spiking:
+        b['vx']=510 if p['team']==0 else -510
+        b['vy']=120 if abs(b['x']-NET_X)<140 else -170
+        p['spike']=0.0
     powered=d['powerups'] and p['hits']%3==0
     if powered:
         b['vx']=clamp(b['vx']*1.24,-590,590);b['vy']=max(-610,b['vy']*1.13)
-    b.update(flash=.24 if powered else .10,lastTouch=p['id'])
-    p['feedback']='SUPER BOUNCE!' if powered else 'NICE HIT!'
+    b.update(flash=.24 if powered or spiking else .10,lastTouch=p['id'])
+    p['feedback']='SPIKE!' if spiking else 'SUPER BOUNCE!' if powered else 'NICE HIT!'
     p['feedbackTime']=.8 if powered else .4
 
 def _point(r,side):
@@ -151,6 +157,13 @@ def tick(r,dt,t):
 
 def action(r,p,a,t):
     if r.get('phase')!='playing' or r['data'].get('pause',0)>0 or not p.get('alive',True):return
+    if p.get('skillCooldown',0)<=0:
+        if not p.get('grounded'):
+            p['spike']=.30;p['skillCooldown']=.7
+            p.update(feedback='SPIKE READY!',feedbackTime=.35);return
+        if p.get('dy',0)>.45:
+            p['dive']=.45;p['skillCooldown']=1.1
+            p.update(feedback='DIVE!',feedbackTime=.5);return
     p['jumpBuffer']=.17
     if p.get('grounded'):
         p['vy']=-r['data']['jump'];p['grounded']=False;p['jumpBuffer']=0.

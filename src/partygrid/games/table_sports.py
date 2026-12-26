@@ -4,10 +4,11 @@ import time
 
 MODES = {
     'pool': ('8 Ball Pool', 240, 2, 2, 'Sink your group, then the black 8. Tap to aim; distance sets power.', 'tap', False),
-    'chess': ('Chess Club', 480, 2, 2, 'Classic chess with legal moves and automatic queen promotion.', 'tap', False),
+    'chess': ('Chess Club', 480, 2, 2, 'Classic chess with legal moves, promotion choices and draw/resign controls.', 'tap', False),
     'hockey': ('Air Hockey', 90, 2, 2, 'Defend your half and bump the puck into the opposing goal.', 'move', False),
 }
 
+CONTROLLER_KEYS={"promotion_pending","draw_offer","chess_history","last_text","move_count","ball_in_hand","pool_foul","serve_remaining","event","afk_remaining"}
 def clamp(x, lo, hi): return max(lo, min(hi, x))
 def players(r): return list(r['players'].values())
 def finish(r,msg,winner=None):
@@ -31,7 +32,7 @@ def pool_init(r):
         for j in range(row+1):
             n=BALL_ORDER[row*(row+1)//2+j]
             balls.append(dict(n=n,x=620.+row*(R*1.76),y=270.+(j-row/2)*(R*2+1),vx=0.,vy=0.,pocketed=False))
-    r['data'].update(balls=balls,turn=ps[0]['id'],order=[p['id'] for p in ps],groups={ps[0]['id']:'solid',ps[1]['id']:'stripe'},moving=False,sunk=[],scratch=False,notice='Solids break! Tap toward your target. Farther tap = harder shot.',shot=0, event_seq=0, event=None)
+    r['data'].update(balls=balls,turn=ps[0]['id'],order=[p['id'] for p in ps],groups={ps[0]['id']:'solid',ps[1]['id']:'stripe'},moving=False,sunk=[],scratch=False,notice='Solids break! Tap toward your target. Farther tap = harder shot.',shot=0, event_seq=0, event=None,first_contact=None,ball_in_hand=False,pool_foul='')
 def group(n):
     return 'solid' if 1<=n<=7 else 'stripe' if 9<=n<=15 else 'other'
 def pool_remaining(d,g):
@@ -43,14 +44,23 @@ def pool_respot(d):
             if all(b['pocketed'] or b['n']==0 or math.hypot(b['x']-x,b['y']-y)>2*R+2 for b in d['balls']):
                 cue.update(x=x,y=y,vx=0.,vy=0.,pocketed=False);return
     cue.update(x=190,y=270,vx=0.,vy=0.,pocketed=False)
+def pool_place(r,p,x,y):
+    d=r['data'];cue=d['balls'][0]
+    if d['moving'] or d['turn']!=p['id'] or not d['ball_in_hand']:return False
+    if not PL+R<=x<=PR-R or not PT+R<=y<=PB-R or any(math.hypot(x-px,y-py)<30 for px,py in POCKETS) or any(not b['pocketed'] and b['n'] and math.hypot(b['x']-x,b['y']-y)<2*R+1 for b in d['balls']):
+        d['notice']='Place the cue ball on an open part of the table.';return False
+    cue.update(x=x,y=y,vx=0.,vy=0.,pocketed=False);d['ball_in_hand']=False;d['notice']='Cue placed. Aim your shot.'
+    return True
 def pool_shot(r,p,x,y):
     d=r['data'];cue=d['balls'][0]
     if d['moving'] or d['turn']!=p['id'] or cue['pocketed']:return
+    if d.get('ball_in_hand'):
+        pool_place(r,p,x,y);return
     vx,vy=x-cue['x'],y-cue['y'];dist=math.hypot(vx,vy)
     if dist<10:return
     speed=clamp(dist*2.25,130,830)
     cue.update(vx=vx/dist*speed,vy=vy/dist*speed)
-    d.update(moving=True,sunk=[],scratch=False,shot=d['shot']+1,notice='Rolling…',can_eight=pool_remaining(d,d['groups'][p['id']])==0)
+    d.update(moving=True,sunk=[],scratch=False,first_contact=None,pool_foul='',shot=d['shot']+1,notice='Rolling…',can_eight=pool_remaining(d,d['groups'][p['id']])==0)
 def effect(d,kind,t,**kw):
     d['event_seq']=d.get('event_seq',0)+1
     d['event']=dict(seq=d['event_seq'],kind=kind,time=t,**kw)
@@ -60,15 +70,22 @@ def pool_resolve(r,t=None):
     for n in d['sunk']:
         owner=next((i for i,g in d['groups'].items() if g==group(n)),None)
         if owner in r['players']:r['players'][owner]['score']+=1
+    first=d.get('first_contact')
+    # A synthetic pre-shot state (used by replay fixtures) may only contain sunk numbers.
+    if first is None and d.get('shot',0)==0 and d['sunk']:first=d['sunk'][0]
+    foul=('Scratch: cue ball pocketed' if d['scratch'] else 'No object ball touched' if first is None else 'Wrong first contact' if (first!=8 if d.get('can_eight') else group(first)!=own) else '')
+    d['pool_foul']=foul
     if 8 in d['sunk']:
-        win=d['can_eight'] and not d['scratch']
+        win=d.get('can_eight',False) and not foul
         winner=cur if win else other
-        finish(r, r['players'][winner]['name']+(' cleared the table!' if win else ' wins: 8-ball pocketed early or with a scratch.'),winner)
+        finish(r, r['players'][winner]['name']+(' cleared the table!' if win else ' wins: 8-ball pocketed early or with a foul.'),winner)
         effect(d,'win',t,name=r['players'][winner]['name']);d['moving']=False;return
-    if d['scratch']:pool_respot(d);d['turn']=other;d['notice']='Scratch! Cue replaced. Opponent shoots.';effect(d,'scratch',t)
+    if foul:
+        if d['scratch']:pool_respot(d)
+        d['turn']=other;d['ball_in_hand']=True;d['notice']=foul+'. Opponent may place the cue ball.';effect(d,'scratch' if d['scratch'] else 'foul',t)
     elif any(group(n)==own for n in d['sunk']):d['notice']='Nice pocket! Shoot again.';effect(d,'keep',t,count=len(d['sunk']))
     else:d['turn']=other;d['notice']='Next player shoots.';effect(d,'turn',t,name=r['players'][other]['name'])
-    if pool_remaining(d,d['groups'][d['turn']])==0:d['notice']='Your group is clear. Pocket the 8!'
+    if not d.get('ball_in_hand') and pool_remaining(d,d['groups'][d['turn']])==0:d['notice']='Your group is clear. Pocket the 8!'
     d['moving']=False
 def pool_tick(r,dt,t=None):
     t=time.monotonic() if t is None else t
@@ -97,6 +114,7 @@ def pool_tick(r,dt,t=None):
                 b['x']-=sep*nx;b['y']-=sep*ny;c['x']+=sep*nx;c['y']+=sep*ny
                 vel=(b['vx']-c['vx'])*nx+(b['vy']-c['vy'])*ny
                 if vel>0:
+                    if d.get('first_contact') is None and (b['n']==0 or c['n']==0):d['first_contact']=c['n'] if b['n']==0 else b['n']
                     impulse=.975*vel
                     b['vx']-=impulse*nx;b['vy']-=impulse*ny;c['vx']+=impulse*nx;c['vy']+=impulse*ny
         for b in active:
@@ -169,14 +187,14 @@ def pseudo(d,i):
             if ks in d['castle'] and b[i+3]==rook and b[i+1]==b[i+2]==' ' and not attacked(b,i+1,other(s)) and not attacked(b,i+2,other(s)):moves.append(i+2)
             if qs in d['castle'] and b[i-4]==rook and b[i-1]==b[i-2]==b[i-3]==' ' and not attacked(b,i-1,other(s)) and not attacked(b,i-2,other(s)):moves.append(i-2)
     return moves
-def make_board(d,i,j):
+def make_board(d,i,j,promotion='q'):
     b=d['board'][:];p=b[i];x,y=xy(i);nx,ny=xy(j)
     if p.lower()=='p' and x!=nx and b[j]==' ' and j==d['ep']:b[square(nx,y)]=' '
     b[i]=' ';b[j]=p
     if p.lower()=='k' and abs(j-i)==2:
         if j>i:b[i+1],b[i+3]=b[i+3],' '
         else:b[i-1],b[i-4]=b[i-4],' '
-    if p.lower()=='p' and ny in (0,7):b[j]='Q' if p.isupper() else 'q'
+    if p.lower()=='p' and ny in (0,7):b[j]=promotion.upper() if p.isupper() else promotion.lower()
     return b
 def legal(d,i):
     p=d['board'][i]
@@ -186,7 +204,7 @@ def position_key(d):
     return ''.join(d['board'])+'|'+d['side']+'|'+d['castle']+'|'+str(d['ep'])
 def chess_init(r):
     ps=players(r);d=r['data']
-    d.update(board=list(INITIAL),white=ps[0]['id'],black=ps[1]['id'],side='w',castle='KQkq',ep=None,selected=None,legal=[],last=None,check=False,notice='White to move. Select a piece, then a highlighted square.',halfmove=0,positions={},captured=[],move_count=0,last_text='')
+    d.update(board=list(INITIAL),white=ps[0]['id'],black=ps[1]['id'],side='w',castle='KQkq',ep=None,selected=None,legal=[],last=None,check=False,notice='White to move. Select a piece, then a highlighted square.',halfmove=0,positions={},captured=[],move_count=0,last_text='',promotion_pending=None,draw_offer=None,chess_history=[])
     d['positions'][position_key(d)]=1
 def insufficient(b):
     pieces=[p for p in b if p not in ' Kk']
@@ -196,11 +214,15 @@ def insufficient(b):
         colors={(sum(xy(i)))%2 for i,p in enumerate(b) if p.lower()=='b'}
         return len(colors)==1
     return False
-def chess_move(r,i,j):
+def chess_move(r,i,j,promotion='q'):
     d=r['data'];b=d['board'];p=b[i];taken=b[j];old_ep=d['ep'];x,y=xy(i);nx,ny=xy(j)
+    if promotion not in ('q','r','b','n'):promotion='q'
+    turn=d['white'] if d['side']=='w' else d['black']
+    if d.get('draw_offer') and d['draw_offer']!=turn:d['draw_offer']=None
+    d['promotion_pending']=None
     if p.lower()=='p' and j==old_ep and taken==' ' and nx!=x:taken='p' if p.isupper() else 'P'
     if taken!=' ':d['captured'].append(taken)
-    d['board']=make_board(d,i,j)
+    d['board']=make_board(d,i,j,promotion)
     castle=d['castle']
     if p=='K':castle=castle.replace('K','').replace('Q','')
     if p=='k':castle=castle.replace('k','').replace('q','')
@@ -213,8 +235,9 @@ def chess_move(r,i,j):
     sq=lambda a:'abcdefgh'[a%8]+str(8-a//8)
     piece_names={'p':'Pawn','n':'Knight','b':'Bishop','r':'Rook','q':'Queen','k':'King'}
     d['last_text']=piece_names[p.lower()]+' '+sq(i)+(' × ' if taken!=' ' else ' → ')+sq(j)
-    if p.lower()=='p' and ny in (0,7):d['last_text']+=' = Queen'
+    if p.lower()=='p' and ny in (0,7):d['last_text']+=' = '+piece_names[promotion]
     if p.lower()=='k' and abs(j-i)==2:d['last_text']='Castled '+('king side' if j>i else 'queen side')
+    d['chess_history']=(d.get('chess_history',[])+[{'ply':d['move_count'],'side':d['side'],'move':d['last_text']}])[-80:]
     side2=other(d['side'])
     d.update(side=side2,selected=None,legal=[],last=[i,j],check=checked(d['board'],side2),notice=('White' if side2=='w' else 'Black')+' to move.')
     current=d['white'] if side2=='w' else d['black'];prev=d['black'] if side2=='w' else d['white']
@@ -232,10 +255,17 @@ def chess_move(r,i,j):
 def chess_tap(r,p,x,y):
     d=r['data']
     if p['id']!=(d['white'] if d['side']=='w' else d['black']):return
+    pending=d.get('promotion_pending')
+    if pending:
+        if 724<=x<=936 and 420<=y<=470:
+            k=min(3,int((x-724)//53));chess_move(r,pending['from'],pending['to'],('q','r','b','n')[k])
+        return
     col,row=int((x-BXS)//BS),int((y-BYS)//BS)
     if not inside(col,row):return
     j=square(col,row);i=d['selected']
     if i is not None and j in d['legal']:
+        if d['board'][i].lower()=='p' and j//8 in (0,7):
+            d['promotion_pending']={'player':p['id'],'from':i,'to':j,'choices':['q','r','b','n']};d['notice']='Choose queen, rook, bishop or knight to promote.';return
         chess_move(r,i,j)
     elif j==i:
         d['selected']=None;d['legal']=[];d['notice']=('White' if d['side']=='w' else 'Black')+' to move.'+(' Check!' if d['check'] else '')
@@ -267,8 +297,11 @@ def hockey_tick(r,dt,t):
     for _ in range(steps):
         for i,p in enumerate(ps):
             oldx,oldy=p['x'],p['y']
-            p['x']=clamp(oldx+p.get('dx',0)*330*h,HL+MR if i==0 else 480+MR,480-MR if i==0 else HR-MR)
-            p['y']=clamp(oldy+p.get('dy',0)*330*h,HT+MR,HB-MR)
+            blend=1-math.exp(-h*20)
+            vx=p.get('vx',0)+(p.get('dx',0)*345-p.get('vx',0))*blend
+            vy=p.get('vy',0)+(p.get('dy',0)*345-p.get('vy',0))*blend
+            p['x']=clamp(oldx+vx*h,HL+MR if i==0 else 480+MR,480-MR if i==0 else HR-MR)
+            p['y']=clamp(oldy+vy*h,HT+MR,HB-MR)
             p['vx']=(p['x']-oldx)/h if h else 0;p['vy']=(p['y']-oldy)/h if h else 0
         if t<d['serve_until']:continue
         b['x']+=b['vx']*h;b['y']+=b['vy']*h
@@ -291,7 +324,7 @@ def hockey_tick(r,dt,t):
             if dot<0:b['vx']-=1.94*dot*nx;b['vy']-=1.94*dot*ny
         speed=math.hypot(b['vx'],b['vy'])
         if speed>780:b['vx']*=780/speed;b['vy']*=780/speed
-        elif speed>1:b['vx']*=.999;b['vy']*=.999
+        elif speed>1:drag=math.exp(-.18*h);b['vx']*=drag;b['vy']*=drag
         else:b['vx']=90 if b['x']<480 else -90
 
 def start(r):
@@ -311,21 +344,44 @@ def tick(r,dt,t):
     if d['afk_elapsed']<20:return
     d['afk_elapsed']=0.
     if chess:
+        pending=d.get('promotion_pending')
+        if pending:chess_move(r,pending['from'],pending['to'],'q');d['notice']='AFK auto-promotion. '+d['notice'];return
         for i,piece in enumerate(d['board']):
             if side(piece)==d['side']:
                 choices=legal(d,i)
                 if choices:chess_move(r,i,choices[0]);d['notice']='AFK auto-move. '+d['notice'];return
     else:
         others=[x for x in d['order'] if x!=turn and x in r['players']]
-        if others:d['turn']=others[0];d['notice']='AFK: turn passed to opponent.'
+        if others:d['turn']=others[0];d['ball_in_hand']=False;d['notice']='AFK: turn passed to opponent.'
 
 def action(r,p,a,t):
+    if r.get('phase')!='playing' or p['id'] not in r['players']:return
+    d=r['data'];chess=r['mode']=='chess';turn=d.get('white' if d.get('side')=='w' else 'black') if chess else d.get('turn')
+    if chess:
+        kind=a.get('kind')
+        if kind=='resign':
+            other_id=d['black'] if p['id']==d['white'] else d['white']
+            if other_id in r['players']:finish(r,r['players'][other_id]['name']+' wins by resignation!',other_id)
+            return
+        if kind=='offer_draw':
+            if not d.get('draw_offer'):d['draw_offer']=p['id'];d['notice']=p['name']+' offers a draw.'
+            return
+        if kind in ('accept_draw','decline_draw'):
+            if d.get('draw_offer') and d['draw_offer']!=p['id']:
+                d['draw_offer']=None
+                if kind=='accept_draw':finish(r,'Draw by agreement.')
+                else:d['notice']='Draw declined. '+('White' if d['side']=='w' else 'Black')+' to move.'
+            return
+        if kind=='promote':
+            pending=d.get('promotion_pending');piece=a.get('piece')
+            if pending and pending['player']==p['id']==turn and piece in ('q','r','b','n'):
+                chess_move(r,pending['from'],pending['to'],piece);d['afk_elapsed']=0.
+            return
     x,y=tap(a)
     if x is None:return
-    d=r['data'];turn=d.get('white' if d.get('side')=='w' else 'black') if r['mode']=='chess' else d.get('turn')
     if p['id']==turn:d['afk_elapsed']=0.
     if r['mode']=='pool':pool_shot(r,p,x,y)
-    elif r['mode']=='chess':chess_tap(r,p,x,y)
+    elif chess:chess_tap(r,p,x,y)
 
 def public(r,p,d):
     """Return compact time-relative state; never trust client-side animation for scoring."""

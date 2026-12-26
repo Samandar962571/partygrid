@@ -5,12 +5,15 @@ from urllib.parse import urlparse,parse_qs
 from . import engine as g,runtime,__version__
 from .assets import resolve_asset,mime
 from .qrencoder import QRCode,QRErrorCorrectLevel
+from .access import Limited
 class Handler(BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
     def log_message(self,*args):pass
-    def sendjson(self,val,status=200):
-        b=json.dumps(val,separators=(',',':')).encode();compressed=len(b)>1024 and 'gzip' in self.headers.get('Accept-Encoding','').lower()
+    def sendjson(self,val,status=200,traffic=False):
+        b=json.dumps(val,separators=(',',':'),ensure_ascii=False).encode();raw_size=len(b);compressed=len(b)>1024 and 'gzip' in self.headers.get('Accept-Encoding','').lower()
         if compressed:b=gzip.compress(b,compresslevel=3)
+        if traffic:
+            with runtime.lock:g.record_traffic(raw_size,len(b))
         self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('Vary','Accept-Encoding')
         if compressed:self.send_header('Content-Encoding','gzip')
         self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
@@ -19,19 +22,14 @@ class Handler(BaseHTTPRequestHandler):
         if u.path=='/api/state':
             q=parse_qs(u.query)
             with runtime.lock:
-                r=g.rooms.get(q.get('code',[''])[0]);p=g.auth(r,self.headers.get('X-Party-Token',''))
-                if p:
-                    p['last']=g.now();g.finalize(r);data=g.snapshot(r,p)
-                    if r['phase']!='lobby':data.pop('catalog',None)
-                    if q.get('view',[''])[0]=='tv':
-                        for field in ('chat','votes'):data.pop(field,None)
-                        if r['phase']!='lobby':data.pop('game_config',None)
-                else:data=None
+                code=q.get('code',[''])[0].upper();r=g.rooms.get(code)
+                initial=(r is not None and r.get('phase')=='lobby') or q.get('initial',[''])[0]=='1'
+                data=g.transport_state(code,self.headers.get('X-Party-Token',''),q.get('view',[''])[0],initial)
             if data is None:return self.sendjson({'error':'Room or session expired'},404)
             host=self.headers.get('Host','').split(':')[0].lower()
             if host in ('localhost','127.0.0.1'):
                 data['lan_urls']=[f'http://{ip}:{self.server.server_port}' for ip in runtime.lan_ips()]
-            return self.sendjson(data)
+            return self.sendjson(data,traffic=True)
         if u.path=='/api/qr':
             q=parse_qs(u.query);url=q.get('url',[''])[0];parsed=urlparse(url)
             if len(url)>256 or parsed.scheme not in ('http','https') or not parsed.hostname or not parsed.query.startswith('room='):
@@ -42,6 +40,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200);self.send_header('Content-Type','image/svg+xml');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b);return
         if u.path=='/api/catalog':return self.sendjson(g.MODES)
         if u.path=='/health':return self.sendjson({'ok':True,'version':__version__})
+        if u.path=='/metrics':
+            with runtime.lock:m=g.metrics()
+            return self.sendjson(m)
         file=resolve_asset(u.path)
         if not file:self.send_error(404);return
         b=file.read_bytes();self.send_response(200);self.send_header('Content-Type',mime(file));self.send_header('Cache-Control','no-cache');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
@@ -49,12 +50,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path!='/api':self.send_error(404);return
         try:
             n=int(self.headers.get('Content-Length','0'))
-            if n>80000 or n<0:raise ValueError()
+            if n>80000 or n<0:self.close_connection=True;raise ValueError('Request too large')
             a=json.loads(self.rfile.read(n))
             if n>16000 and (not isinstance(a,dict) or a.get('op')!='content_pack'):raise ValueError('Request too large')
             with runtime.lock:
-                result=g.api(a)
+                result=g.api(a,source=runtime.client_source(self.client_address[0]))
             self.sendjson(result)
+        except Limited as e:self.sendjson({'error':str(e),'retry':True},429)
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as e:self.sendjson({'error':str(e) or 'Bad request'},400)
 
 def run():

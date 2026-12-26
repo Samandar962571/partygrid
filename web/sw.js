@@ -1,11 +1,11 @@
-/* PartyGrid V10: cache immutable-by-release public assets, never rooms or private state. */
+/* PartyGrid V12: cache immutable-by-release public assets, never rooms or private state. */
 'use strict';
 
-var CACHE_PREFIX = 'partygrid-static-v10-';
-var CACHE_NAME = 'partygrid-static-v10-29654d958789e110';
+var CACHE_PREFIX = 'partygrid-static-v12-';
+var CACHE_NAME = 'partygrid-static-v12-6618a075d28e58d2';
 var SHELL = ['/', '/tv'];
 var STATIC_ASSETS = [
-  '/style.css', '/tv.css', '/app.js', '/tv.js', '/v7_ui.js',
+  '/style.css', '/tv.css', '/app.js', '/client_core.js', '/party_fx.js', '/party_fx.css', '/tv.js', '/v7_ui.js',
   '/local_p2p.js', '/local_worker.js', '/local-engine.zip',
   '/bundles/modern-games.js', '/bundles/tv-games.js',
   '/assets/game-thumbs.css', '/assets/game-thumbs.webp',

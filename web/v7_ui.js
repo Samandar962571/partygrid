@@ -4,22 +4,22 @@
 Object.assign(categories,{prop:'quick',freeze:'quick',delivery:'quick',musical:'quick',memory:'table',trivia:'table',mines:'table',relay:'table',pulse:'quick',volley:'sports',cards:'table',bingo:'table',ludo:'table',stack:'quick',bump:'quick'});
 Object.assign(icons,{prop:'🪴',freeze:'❄️',delivery:'📦',musical:'🎵',memory:'🧠',trivia:'❔',mines:'🧩',relay:'✏️',pulse:'🎵',volley:'🏐',cards:'🃏',bingo:'🔢',ludo:'🎲',stack:'🧱',bump:'🛸'});
 const maps={tag:['classic','moon','garden','neon','ice','cloud','candy','random','rotation'],golf:['classic','zigzag','garden','crossing','random'],color:['classic','islands','checker','random'],kitchen:['classic','market','island','random'],gravity:['classic','tunnel','switchback','random'],clash:['classic','rapid','wide','random'],trails:['classic','pillars','cross','random'],gems:['rotation','classic','mirrored','inverted','reverse','random'],stack:['classic','breeze','frost','sunset','random'],bump:['nebula','candy','orbit','random'],race:['classic','night','coast','random'],turbo:['classic','cross','open','random'],soccer:['classic','street','wide','random'],volley:['beach','garden','space','random']};
-const defaults={quality:'auto',sensitivity:'1','left-handed':'false',colorblind:'false',vibration:'false',sfx:'.35',music:'0',language:'en'};
+const defaults={quality:'auto','menu-theme':'neon','game-effects':'true','arena-fit':'fill','reduced-motion':String(matchMedia('(prefers-reduced-motion: reduce)').matches),sensitivity:'1','left-handed':'false',colorblind:'false',vibration:'false',sfx:'.35',music:'0',language:'en'};
 let audio=null,lastRound='',lastPhase='',lastScore=0,lastChat='',lastPlayers='',lastCatalog='',lastBeat='',lastCheer='',cheerTimeout=null,installPrompt=null,stats=JSON.parse(store.get('pg-stats')||'{"matches":0,"wins":0,"streak":0,"best":0,"recent":[],"day":"","daily":0}');
 if(stats.losses==null){stats.losses=0;stats.draws=0;stats.legacyUnknown=Math.max(0,(stats.matches||0)-(stats.wins||0))}
 const get=k=>store.get('pg-'+k)??defaults[k];
-const checkbox=['left-handed','colorblind','vibration'];
+const checkbox=['left-handed','colorblind','vibration','reduced-motion','game-effects'];
 function applySettings(){
  for(const key of Object.keys(defaults)){
   const el=$(key);if(checkbox.includes(key))el.checked=get(key)==='true';else el.value=get(key);
  }
  document.body.classList.toggle('left-handed',get('left-handed')==='true');
- document.body.classList.toggle('high-contrast',get('colorblind')==='true');
+ document.body.classList.toggle('high-contrast',get('colorblind')==='true');document.body.classList.toggle('arcade-neon',get('menu-theme')==='neon');document.body.classList.toggle('reduced-motion',get('reduced-motion')==='true');window.PG_REDUCED_MOTION=get('reduced-motion')==='true';if(get('game-effects')==='false'||window.PG_REDUCED_MOTION)window.V12FX?.cleanup();
  const hi=get('language')==='hi';
  $('settings-close').textContent=hi?'Ho gaya':'Done';$('ready-toggle').textContent=hi?'Tayyar':'READY';
  $('homebrand').title=hi?'Home screen par wapas':'Home';
 }
-function saveSetting(k){const e=$(k);store.set('pg-'+k,checkbox.includes(k)?String(e.checked):e.value);if(k==='quality')setQuality(e.value);applySettings()}
+function saveSetting(k){const e=$(k);store.set('pg-'+k,checkbox.includes(k)?String(e.checked):e.value);if(k==='quality')setQuality(e.value);if(k==='arena-fit')requestAnimationFrame(fitCanvas);applySettings()}
 for(const k of Object.keys(defaults))$(k).onchange=()=>saveSetting(k);
 $('settings-toggle').onclick=()=>{$('settings-dialog').showModal?.();if(!$('settings-dialog').open)$('settings-dialog').setAttribute('open','')};
 $('settings-close').onclick=()=>{$('settings-dialog').close?.();$('settings-dialog').removeAttribute('open')};applySettings();
@@ -47,10 +47,11 @@ function rules(){
  const m=$('rule-game').value,opts=maps[m]||['classic'];$('rule-map').innerHTML=opts.map(v=>'<option value="'+v+'">'+v+'</option>').join('');
  const c=S?.game_config?.[m]||{};$('rule-map').value=opts.includes(c.map)?c.map:opts[0];$('rule-powerups').checked=c.powerups!==false;$('rule-laps').value=String(c.laps||3);$('rule-goals').value=String(c.goalLimit||5);$('rule-duration').value=String(c.duration||0);
  const usePack=['trivia','relay','draw','mystery'].includes(m);$('pack-label').hidden=!usePack;$('pack-upload-label').hidden=!usePack;$('rule-pack').value=c.pack||'general';
+ $('rule-difficulty-label').hidden=!['trivia','mines','pulse'].includes(m);$('rule-difficulty').value=c.difficulty||'normal';$('rule-card-rounds-label').hidden=m!=='cards';$('rule-card-rounds').value=String(c.rounds||1);$('rule-pattern-label').hidden=m!=='bingo';$('rule-pattern').value=c.pattern||'lines';$('rule-quick-label').hidden=m!=='ludo';$('rule-quick').checked=c.quick===true;
  $('rule-duration').disabled=['tag','party','volley','race','soccer','turbo','trivia','pulse','relay','memory','musical','prop','freeze','delivery','mines','cards','bingo','ludo','stack','bump'].includes(m);
 }
 $('rule-game').onchange=rules;
-$('save-rules').onclick=async()=>{const mode=$('rule-game').value,settings={map:$('rule-map').value,powerups:$('rule-powerups').checked,laps:Number($('rule-laps').value),goalLimit:Number($('rule-goals').value),duration:Number($('rule-duration').value)};if(['trivia','relay','draw','mystery'].includes(mode))settings.pack=$('rule-pack').value;try{await req({op:'room_settings',game:mode,settings});notice('Game rules applied')}catch(e){notice(e.message)}};
+$('save-rules').onclick=async()=>{const mode=$('rule-game').value,settings={map:$('rule-map').value,powerups:$('rule-powerups').checked,laps:Number($('rule-laps').value),goalLimit:Number($('rule-goals').value),duration:Number($('rule-duration').value)};if(['trivia','relay','draw','mystery'].includes(mode))settings.pack=$('rule-pack').value;if(['trivia','mines','pulse'].includes(mode))settings.difficulty=$('rule-difficulty').value;if(mode==='cards')settings.rounds=Number($('rule-card-rounds').value);if(mode==='bingo')settings.pattern=$('rule-pattern').value;if(mode==='ludo')settings.quick=$('rule-quick').checked;try{await req({op:'room_settings',game:mode,settings});notice('Game rules applied')}catch(e){notice(e.message)}};
 $('pack-upload').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;try{if(f.size>65536)throw Error('Custom pack must be smaller than 64 KiB');const pack=JSON.parse(await f.text());await req({op:'content_pack',mode:$('rule-game').value,pack});$('rule-pack').value='custom';notice('Custom pack uploaded privately for this room')}catch(e){notice(e.message||'Invalid JSON pack')}finally{e.target.value=''}};
 $('afk-skip').onchange=()=>send({op:'room_settings',afk_skip:$('afk-skip').checked});
 $('lock-room').onclick=$('game-lock').onclick=()=>send({op:'lock_room',locked:!S?.locked});
@@ -58,8 +59,8 @@ document.querySelectorAll('[data-cheer]').forEach(b=>b.onclick=()=>send({op:'che
 $('shuffle-teams').onchange=()=>send({op:'room_settings',team_shuffle:$('shuffle-teams').checked});
 $('require-ready').onchange=()=>send({op:'room_settings',ready_required:$('require-ready').checked});
 $('add-bot').onclick=()=>send({op:'add_bot'});$('bot-level').onchange=()=>send({op:'room_settings',bot_level:$('bot-level').value});
-$('random-game').onclick=()=>send({op:'start',mode:'random'});
-$('marathon').onclick=async()=>{try{await req({op:'configure',format:'tournament',round_count:10});await req({op:'start',mode:'random'})}catch(e){notice(e.message)}};
+$('random-game').onclick=()=>{requestMobileFullscreen();send({op:'start',mode:'random'})};
+$('marathon').onclick=async()=>{requestMobileFullscreen();try{await req({op:'configure',format:'tournament',round_count:10});await req({op:'start',mode:'random'})}catch(e){notice(e.message)}};
 $('ready-toggle').onclick=$('ready-general').onclick=()=>{const p=S?.players.find(p=>p.id===S.you);send({op:'ready',ready:!p?.ready})};$('result-gg').onclick=()=>{send({op:'chat',text:'👏 GG!'});$('result-gg').textContent='GG sent ✓'};
 function chat(){const e=$('chat-input');if(e.value.trim()){send({op:'chat',text:e.value});e.value=''}}
 $('chat-send').onclick=chat;$('chat-input').onkeydown=e=>{if(e.key==='Enter')chat()};

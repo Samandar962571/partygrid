@@ -64,6 +64,8 @@ def _spawn(d,lane,p):
     lane['active']=piece;lane['rotate_cd']=0.;lane['ghost_y']=None;lane['status']='FALLING';lane['next']=_piece_for(d,i+1)[0]
     p['stack_next']=NAMES[lane['next']];p['stack_status']='Stacking'
     p['stack_piece']=NAMES[shape]
+    dist=_landing_distance(lane,piece,d)
+    lane['ghost_y']=piece['y']+dist if dist is not None else None
     # Spawn at the highest point of the safe airspace; don't materialize inside another block.
     if _overlaps(lane,piece,d):
         lane['active']=None;lane['ghost_y']=None;lane['status']='TOP';p['finished']=True;p['stack_status']='Sky high!'
@@ -76,8 +78,8 @@ def start(r):
     spec=MAPS[key]
     d.update(map=key,map_name=spec['name'],base=spec['base'],speed=spec['speed'],wind_strength=spec['wind'] if conf.get('powerups',True) is not False else 0.,wind=0.,tol=spec['tol'],target=spec['target'],floor=FLOOR,unit=UNIT,lane_width=LANE,elapsed=0.,seed=randbits(32),lanes={})
     for i,p in enumerate(ps):
-        lane=dict(stack=[],active=None,debris=[],unstable=None,serial=0,spawn_wait=0.,rotate_cd=0.,up=False,hold=0.,placed=0,misses=0,status='FALLING',next='',flash=0.)
-        d['lanes'][p['id']]=lane;p.update(x=(i+.5)*W/max(1,len(ps)),y=FLOOR,score=0,alive=True,finished=False,stack_height=0,stack_status='Ready',stack_pieces=0,stack_misses=0,stack_next='',stack_piece='')
+        lane=dict(stack=[],active=None,debris=[],unstable=None,serial=0,spawn_wait=0.,rotate_cd=0.,up=False,hold=0.,placed=0,misses=0,milestone=0,milestoneFlash=0.,status='FALLING',next='',flash=0.)
+        d['lanes'][p['id']]=lane;p.update(x=(i+.5)*W/max(1,len(ps)),y=FLOOR,score=0,alive=True,finished=False,stack_height=0,stack_milestone=0,stack_status='Ready',stack_pieces=0,stack_misses=0,stack_next='',stack_piece='')
         p.pop('stack_bot_piece',None);p.pop('stack_bot_target',None)
         _spawn(d,lane,p)
 
@@ -148,6 +150,10 @@ def _score(lane,p,d):
         if q['id'] not in doomed:top=min(top,q['y']+bounds(q)[2])
     height=max(0,FLOOR-top)
     p['stack_height']=int(round(height));p['score']=int(round(height/UNIT*10))
+    step=min(3,int(height/(d['target']/4)))
+    if step>lane['milestone']:
+        lane.update(milestone=step,milestoneFlash=1.4)
+        p['stack_milestone']=step
     p['stack_pieces']=len(lane['stack'])-len(doomed);p['stack_misses']=lane['misses']
 
 def _debris(lane,piece,direction=1):
@@ -200,6 +206,7 @@ def _move_x(lane,q,d,delta):
 def _tick_lane(r,p,dt,t):
     d=r['data'];lane=d['lanes'].get(p['id'])
     if not lane:return
+    lane['milestoneFlash']=max(0,lane['milestoneFlash']-dt)
     if lane['flash']>0:lane['flash']=max(0,lane['flash']-dt)
     for q in lane['debris']:
         q['life']-=dt;q['vx']*=max(0,1-dt*.2);q['vy']+=320*dt

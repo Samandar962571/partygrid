@@ -56,6 +56,9 @@ function aimGraphic(ctx,S,cue,d){
   const target=aimPoint(S,d.turn,{x:620,y:270}),aim=poolAim(cue,target,d.balls||[]);
   if(!aim)return;
   const {ux,uy,distance,hit,power}=aim,x=cue.x,y=cue.y,ex=x+ux*distance,ey=y+uy*distance;
+  const own=d.groups?.[d.turn],clear=!(d.balls||[]).some(b=>!b.pocketed&&(own==='solid'?b.n>=1&&b.n<=7:b.n>=9&&b.n<=15));
+  const legalHit=hit&&(clear?hit.n===8:own==='solid'?hit.n>=1&&hit.n<=7:hit.n>=9&&hit.n<=15);
+  const guide=legalHit?'#c8f5d6bc':hit?'#ffbd99cf':'#e4fff3a0';
   ctx.save();ctx.beginPath();ctx.roundRect(119,95,722,350,9);ctx.clip();
   ctx.lineCap='round';
   const cueLength=91+power*21;
@@ -63,14 +66,14 @@ function aimGraphic(ctx,S,cue,d){
   line(ctx,x-ux*cueLength,y-uy*cueLength,x-ux*32,y-uy*32,'#b3814b',6);
   line(ctx,x-ux*64,y-uy*64,x-ux*23,y-uy*23,'#e6d09e',4);
   line(ctx,x-ux*25,y-uy*25,x-ux*20,y-uy*20,'#e6f6ef',4);
-  ctx.setLineDash([5,8]);line(ctx,x+ux*14,y+uy*14,ex,ey,'#f4fff8bc',2);ctx.setLineDash([]);
-  circle(ctx,ex,ey,12,'#e5f8ec16','#e9fff1c9',1.9);
+  ctx.setLineDash([5,8]);line(ctx,x+ux*14,y+uy*14,ex,ey,guide,2);ctx.setLineDash([]);
+  circle(ctx,ex,ey,12,'#e5f8ec16',guide,2);
   if(hit){
     let nx=hit.x-ex,ny=hit.y-ey,n=Math.hypot(nx,ny)||1;
     ctx.setLineDash([4,5]);line(ctx,hit.x,hit.y,hit.x+nx/n*52,hit.y+ny/n*52,'#ffe1a8bd',2);ctx.setLineDash([]);
   }
   ctx.restore();
-  roundedPower(ctx,power);
+  roundedPower(ctx,power);if(hit)txt(ctx,legalHit?'LEGAL FIRST BALL':'WRONG GROUP',480,467,11,legalHit?'#d6f8b9':'#ffb59d');
 }
 function roundedPower(ctx,power){
   round(ctx,382,478,196,13,6,'#0c1b22','#669b8460',1);
@@ -107,7 +110,12 @@ function pool(ctx,S){
       const c=S.you===d.turn?'#f9d672':'#e7e9ee55';
       circle(ctx,cue.x,cue.y,18,null,c,1.8);
       ctx.save();ctx.setLineDash([5,6]);circle(ctx,cue.x,cue.y,23,null,c,1);ctx.restore();
-      aimGraphic(ctx,S,cue,d);
+      if(d.ball_in_hand){
+        const q=aimPoint(S,d.turn,{x:cue.x,y:cue.y});
+        const valid=q.x>=130&&q.x<=830&&q.y>=106&&q.y<=434&&![[118,94],[480,94],[842,94],[118,446],[480,446],[842,446]].some(([x,y])=>Math.hypot(q.x-x,q.y-y)<30)&&!(d.balls||[]).some(b=>b.n&&!b.pocketed&&Math.hypot(q.x-b.x,q.y-b.y)<25);
+        circle(ctx,q.x,q.y,13,'#f7f1d977',valid?'#c5ffb0':'#ffad9b',2.7);
+        txt(ctx,'BALL IN HAND · PLACE CUE',480,485,15,valid?'#cdf2b8':'#ffb59b');
+      }else aimGraphic(ctx,S,cue,d);
     }
   }
   const ids=d.order||[];const remain=g=>(d.balls||[]).filter(b=>!b.pocketed&&(g==='solid'?b.n>=1&&b.n<=7:b.n>=9&&b.n<=15)).length;
@@ -115,13 +123,13 @@ function pool(ctx,S){
     status(ctx,16,10,245,49,pname(S,ids[0]),'SOLIDS · '+remain('solid')+' left',d.turn===ids[0]?'#ffd96b':'#adcadb');
     status(ctx,699,10,245,49,pname(S,ids[1]),'STRIPES · '+remain('stripe')+' left',d.turn===ids[1]?'#ffd96b':'#adcadb');
   }
-  txt(ctx,'8 BALL CLUB',480,24,23,'#efe0b5');txt(ctx,d.moving?'BALLS ROLLING':S.you===d.turn?'YOUR TURN · AIM & SHOOT':pname(S,d.turn)+' TO SHOOT',480,47,13,'#b9d1c6','center',700);
+  txt(ctx,'8 BALL CLUB',480,24,23,'#efe0b5');txt(ctx,d.moving?'BALLS ROLLING':d.ball_in_hand?pname(S,d.turn)+' TO PLACE CUE':S.you===d.turn?'YOUR TURN · AIM & SHOOT':pname(S,d.turn)+' TO SHOOT',480,47,13,'#b9d1c6','center',700);
   pulseEvent(ctx,d.event,d.event?.ball===0?'#f5a08d':'#e9d88e');
   if(d.event?.kind==='pocket'&&d.event.age<1.1){
     const e=d.event;ctx.save();ctx.globalAlpha=Math.max(0,1-e.age/1.1);round(ctx,401,82,158,24,12,'#122923ed');txt(ctx,e.ball?'POCKET!  +1':'SCRATCH',480,94,14,e.ball?'#9af6aa':'#f79d8c');ctx.restore();
   }
   txt(ctx,d.notice||'',480,506,19,'#e5e7d5');
-  txt(ctx,'Pocket your group first • Scratch swaps the turn • Early 8 loses',480,525,12,'#a6cfc4','center',500);
+  txt(ctx,'First contact your group • Foul gives ball in hand • Early 8 loses',480,525,12,'#a6cfc4','center',500);
 }
 const PIECE_NAME={p:'Pawn',n:'Knight',b:'Bishop',r:'Rook',q:'Queen',k:'King'};
 function piece(ctx,p,x,y,size){
@@ -164,10 +172,20 @@ function chess(ctx,S){
   txt(ctx,'CAPTURED',132,246,14,'#cbaa7e');
   (d.captured||[]).slice(0,30).forEach((p,i)=>piece(ctx,p,46+(i%6)*33,279+Math.floor(i/6)*32,28));
   round(ctx,723,65,216,148,16,'#251e26','#ab8a6255');
-  txt(ctx,'HOW TO PLAY',831,86,14,'#f6d3a1');
-  ['Select your piece.','Tap a marked square.','Checkmate wins.','Queens auto-promote.'].forEach((s,i)=>txt(ctx,s,831,114+i*23,13,'#e7d9cd','center',500));
+  if(d.chess_history?.length){
+    txt(ctx,'RECENT MOVES',831,86,14,'#f6d3a1');
+    d.chess_history.slice(-4).forEach((v,i)=>txt(ctx,Math.ceil(v.ply/2)+'. '+v.move,831,114+i*23,11,'#e7d9cd','center',500));
+  }else{
+    txt(ctx,'HOW TO PLAY',831,86,14,'#f6d3a1');
+    ['Select your piece.','Tap a marked square.','Checkmate wins.','Choose promotion.'].forEach((s,i)=>txt(ctx,s,831,114+i*23,13,'#e7d9cd','center',500));
+  }
   if(d.selected!==null&&d.selected!==undefined&&b[d.selected]){let p=b[d.selected];round(ctx,723,229,216,92,16,'#352b35','#93c4ac55');piece(ctx,p,760,275,48);txt(ctx,PIECE_NAME[p.toLowerCase()],804,261,16,'#f1e9d7','left');txt(ctx,d.legal.length+' legal moves',804,286,12,'#bfe3c9','left')}
   if(d.last_text){round(ctx,723,334,216,76,13,'#302832','#ab8a6255');txt(ctx,'LAST MOVE',831,352,12,'#d6b887');txt(ctx,d.last_text,831,373,13,'#eee3d6');txt(ctx,d.check?'CHECK!':(d.side==='w'?'White':'Black')+' to play',831,395,13,d.check?'#ff998e':'#b9d5c2')}
+  if(d.promotion_pending){
+    txt(ctx,'PROMOTE PAWN',831,416,13,'#e7f1ca');
+    const choices=['q','r','b','n'];choices.forEach((ch,i)=>{let x=724+i*53;round(ctx,x,420,51,50,7,'#496255','#b9dab3',1.8);piece(ctx,d.side==='w'?ch.toUpperCase():ch,x+25.5,443,36);txt(ctx,ch.toUpperCase(),x+25,465,9,'#d5e8d0')});
+  }
+  if(d.draw_offer){round(ctx,22,440,216,45,10,'#4f4330','#edd9a3');txt(ctx,'DRAW OFFER',130,451,12,'#f7e4b0');txt(ctx,pname(S,d.draw_offer)+' offers',130,471,13,'#f5e9cf')}
   txt(ctx,d.notice||'',480,517,16,'#ffe7be');
 }
 function hockey(ctx,S,positions){
@@ -201,7 +219,7 @@ function hockey(ctx,S,positions){
   if(p1&&p2){
     status(ctx,53,6,245,47,p1.name,'GOALS · '+p1.score,p1.color);
     status(ctx,662,6,245,47,p2.name,'GOALS · '+p2.score,p2.color);
-    txt(ctx,p1.score+' : '+p2.score,480,27,27,'#e4f6ff');
+    txt(ctx,p1.score+' : '+p2.score,480,21,27,'#e4f6ff');const velocity=Math.hypot(b?.vx||0,b?.vy||0);txt(ctx,velocity>550?'FAST RALLY':velocity>200?'RALLY':'FACE OFF',480,44,11,velocity>550?'#ffd1a0':'#b4deef');
   }
   if(d.event?.kind==='goal'&&d.event.age<1.6){
     pulseEvent(ctx,d.event,d.event.color||'#6ab9dd');
@@ -214,7 +232,7 @@ function hockey(ctx,S,positions){
 const ExtraTable={
  poolAim,
  draw(ctx,S,positions,time){if(S.mode==='pool')pool(ctx,S);else if(S.mode==='chess')chess(ctx,S);else if(S.mode==='hockey')hockey(ctx,S,positions)},
- hint(S){const d=S.data||{};if(S.mode==='pool')return d.moving?'Rolling…':S.you===d.turn?'YOUR TURN · Tap an aim point (farther = stronger), then pocket your group.':pname(S,d.turn)+' to shoot · '+(d.notice||'');if(S.mode==='chess'){const turn=d.side==='w'?d.white:d.black;return (turn===S.you?'YOUR TURN · Select piece, then marked square.':pname(S,turn)+' to move.')+(d.check?' Check!':'')}if(S.mode==='hockey')return d.notice==='First to 7 goals wins.'?'Move your mallet on your half. First to 7 goals!':(d.notice||'Move your mallet on your half. First to 7 goals!');return '';}
+ hint(S){const d=S.data||{};if(S.mode==='pool')return d.moving?'Rolling…':d.ball_in_hand?(S.you===d.turn?'YOUR TURN · Place the cue ball on a free spot.':pname(S,d.turn)+' places the cue ball.'):S.you===d.turn?'YOUR TURN · Tap an aim point (farther = stronger), then pocket your group.':pname(S,d.turn)+' to shoot · '+(d.notice||'');if(S.mode==='chess'){const turn=d.side==='w'?d.white:d.black;if(d.promotion_pending)return d.promotion_pending.player===S.you?'Choose your promotion piece.':'Waiting for promotion choice.';return (turn===S.you?'YOUR TURN · Select piece, then marked square.':pname(S,turn)+' to move.')+(d.check?' Check!':'')}if(S.mode==='hockey')return d.notice==='First to 7 goals wins.'?'Move your mallet on your half. First to 7 goals!':(d.notice||'Move your mallet on your half. First to 7 goals!');return '';}
 };
 globalThis.ExtraTable=ExtraTable;if(typeof module!=='undefined')module.exports=ExtraTable;
 })();

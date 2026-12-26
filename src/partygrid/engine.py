@@ -1,10 +1,12 @@
 """Transport-independent authoritative state machine for PartyGrid."""
-import math,random,secrets,re
+import math,random,secrets,re,json,logging,time
+from collections import deque
 from copy import deepcopy
 from .common import W,H,now,clamp,dist,point,gameplayers,end
 from .registry import REGISTRY
 from . import room_features as v7_room
 from . import content_packs
+from .access import AdmissionGuard,LOBBY_IDLE_SECONDS
 from .games import platformer
 from .games.classic import FOODS,WORDS,CORE_MAPS,party_stage,resolve_mystery
 MODES=REGISTRY.modes
@@ -16,48 +18,138 @@ DEFAULT_NAMES=['Electric','Sunset']
 
 COLORS=['#5ce7f0','#ff756f','#a8f070','#ffce65','#ad96ff','#ff86ca','#70aaff','#f4f8ff']
 rooms={}
+ADMISSION=AdmissionGuard()
+BOT_MODES=sorted(v7_room.BOT_MODES)
+SAFE_PEER_FIELDS={'id','name','avatar','color','score','alive','finished','team','bot','ready'}
+_tick_samples=deque(maxlen=600)
+_metric_counts={'ticks':0,'room_errors':0,'idle_lobbies_removed':0,'state_frames':0,'state_raw_bytes':0,'state_payload_bytes':0,'delta_frames':0}
+def record_traffic(raw_size,payload_size,delta=False):
+    _metric_counts['state_frames']+=1;_metric_counts['state_raw_bytes']+=raw_size;_metric_counts['state_payload_bytes']+=payload_size
+    if delta:_metric_counts['delta_frames']+=1
+def metrics():
+    samples=sorted(_tick_samples);n=len(samples)
+    return {**_metric_counts,'active_rooms':len(rooms),'playing_rooms':sum(r.get('phase')=='playing' for r in rooms.values()),'admission_rejected':ADMISSION.rejected,'tick_avg_ms':round(sum(samples)/n,3) if n else 0,'tick_p95_ms':round(samples[min(n-1,int(n*.95))],3) if n else 0,'tick_sample_count':n}
 def code():return ''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(6))
 def player(name,color,avatar='robot',display=False):return dict(id=secrets.token_hex(4),token=secrets.token_urlsafe(24),name=name,color=color,x=0,y=0,dx=0,dy=0,last=now(),last_input=0,score=0,alive=True,carry=None,action=False,avatar=avatar,display=display,team=0)
 def auth(r,token):
-    if not r:return None
+    if not r or not isinstance(token,str) or not token.isascii() or len(token)>128:return None
     members=list(r['players'].values())+list(r.get('spectators',{}).values())+([r['display']] if r.get('display') else [])
     return next((p for p in members if secrets.compare_digest(p['token'],token)),None)
-def can_play(r,mode):
-    if mode not in MODES:return False
+def can_play(r,mode,count=None):
+    if not isinstance(mode,str) or mode not in MODES:return False
     if any(p.get('bot') for p in r['players'].values()) and mode not in v7_room.BOT_MODES:return False
-    meta=MODES[mode];n=len(r['players'])
+    meta=MODES[mode];n=len(r['players']) if count is None else count
     return meta[2]<=n<=meta[3] and (r.get('format')!='teams' or (meta[6] and n%2==0))
+def queued_players(r):
+    return [p for p in r.get('spectators',{}).values() if p.get('queued')]
+def promote_queue(r,mode=None):
+    """Promote in join order only at a boundary, preserving the session token."""
+    waiting=[p for p in queued_players(r) if now()-p.get('last',0)<=180]
+    cap=min(len(waiting),max(0,8-len(r['players'])))
+    if mode is not None:
+        cap=next((n for n in range(cap,-1,-1) if can_play(r,mode,len(r['players'])+n)),0)
+    for p in waiting[:cap]:
+        r['spectators'].pop(p['id'],None)
+        color=next(c for c in COLORS if c not in [q['color'] for q in gameplayers(r)])
+        p.update(color=color,display=False,spectator=False,queued=False,ready=True,x=0,y=0,dx=0,dy=0)
+        r['players'][p['id']]=p
+    if cap:assign_teams(r)
+    return cap
 def assign_teams(r):
     ps=gameplayers(r)
     if r.get('team_shuffle'):random.shuffle(ps)
     for i,p in enumerate(ps):p['team']=i%2
+def series(r):return r.get('format') in ('tournament','party_night')
 def new_tournament(r):
-    r['tournament']={'round':0,'target':r.get('round_count',3),'points':{p['id']:0 for p in gameplayers(r)},'history':[],'winner':None,'ties':[]}
+    r['tournament']={'round':0,'target':5 if r.get('format')=='party_night' else r.get('round_count',3),'points':{p['id']:0 for p in gameplayers(r)},'history':[],'winner':None,'ties':[]}
 def next_tournament_mode(r):
     prior=r['tournament']['history']
     options=[m for m in MODES if can_play(r,m)]
     if not options:raise ValueError('No eligible game for this room')
+    waiting=len(queued_players(r));n=len(r['players'])
+    if waiting:
+        def seats(m):return max((i for i in range(min(waiting,8-n)+1) if can_play(r,m,n+i)),default=0)
+        best=max(seats(m) for m in options)
+        options=[m for m in options if seats(m)==best]
     fresh=[m for m in options if m not in [x['mode'] for x in prior[-3:]]]
     return random.choice(fresh or options)
+def night_options(r):
+    """Stable, server-chosen three-game ballot for each of five rounds."""
+    if r.get('format')!='party_night' or r.get('phase') not in ('lobby','results'):return []
+    tournament=r.get('tournament') or {};completed=tournament.get('round',0)
+    if completed>=5:return []
+    options=[m for m in MODES if can_play(r,m)]
+    waiting=len(queued_players(r));n=len(r['players'])
+    if options and waiting:
+        def seats(m):return max((i for i in range(min(waiting,8-n)+1) if can_play(r,m,n+i)),default=0)
+        best=max(seats(m) for m in options)
+        options=[m for m in options if seats(m)==best]
+    signature=(completed,tuple(options))
+    if r.get('_night_ballot_for')!=signature:
+        used={a['mode'] for a in tournament.get('history',[])}
+        fresh=[m for m in options if m not in used]
+        old=[m for m in options if m in used]
+        random.shuffle(fresh);random.shuffle(old)
+        r['_night_options']=(fresh+old)[:3]
+        r['_night_ballot_for']=signature
+        r['votes']={id:m for id,m in r.get('votes',{}).items() if m in r['_night_options'] and id in r['players']}
+    return list(r.get('_night_options',[]))
+def night_selection(r):
+    ballot=night_options(r)
+    if not ballot:raise ValueError('No compatible Party Night games or Party Night finished')
+    counts={m:sum(v==m for pid,v in r.get('votes',{}).items() if pid in r['players']) for m in ballot}
+    high=max(counts.values())
+    return random.choice([m for m,n in counts.items() if n==high])
+def night_public(r,p):
+    if r.get('format')!='party_night':return None
+    t=r.get('tournament') or {};round_n=t.get('round',0);options=night_options(r);votes=r.get('votes',{})
+    return {'options':options,'counts':{m:sum(v==m for pid,v in votes.items() if pid in r['players']) for m in options},
+        'my_vote':votes.get(p['id']) if votes.get(p['id']) in options else None,
+        'round':round_n,'target':5,'next_round':min(5,round_n+1),
+        'finale':round_n==5 or (round_n==4 and r['phase']=='results'),
+        'finished':round_n>=5 and r['phase']=='results'}
+def score_progress(r,t,deadline):
+    """Record observable score increases, not invented skill statistics."""
+    for p in gameplayers(r):
+        score=p.get('score',0);previous=p.get('_score_previous',score)
+        if score>previous:
+            p['_score_gains']=p.get('_score_gains',0)+1
+            if deadline and 0<=deadline-t<=10:p['_late_score']=p.get('_late_score',0)+score-previous
+        p['_score_previous']=score
+def match_awards(r,players):
+    if not players:return []
+    high=max(p['score'] for p in players)
+    def award(title,ids,detail,value):return {'title':title,'player_ids':ids,'detail':detail,'value':value}
+    result=[award('Round star',[p['id'] for p in players if p['score']==high],'Highest final score',high)]
+    gains=max(p.get('_score_gains',0) for p in players)
+    if gains:result.append(award('Score builder',[p['id'] for p in players if p.get('_score_gains')==gains],'Most observed positive score changes',gains))
+    late=max(p.get('_late_score',0) for p in players)
+    if late:result.append(award('Last-second hero',[p['id'] for p in players if p.get('_late_score')==late],'Points gained in final 10 seconds',late))
+    elif any(p['score']<high for p in players):
+        runner=max(p['score'] for p in players if p['score']<high)
+        result.append(award('Silver spotlight',[p['id'] for p in players if p['score']==runner],'Next highest score',runner))
+    return result[:3]
 def finalize(r):
     if r['phase']!='results' or r.get('scored'):return
-    r['scored']=True
+    score_progress(r,now(),r.get('_last_deadline',0));r['scored']=True
     ps=gameplayers(r)
+    r['awards']=match_awards(r,ps)
     if ps:
         high=max(p['score'] for p in ps)
         for p in ps:
             p['matches']=p.get('matches',0)+1;p['wins']=p.get('wins',0)+int(p['score']==high and sum(q['score']==high for q in ps)==1)
         r['mvp']=[p['id'] for p in ps if p['score']==high]
         r['votes']={}
+        r.pop('_night_ballot_for',None)
     if r.get('format')=='teams':
         scores=[sum(p['score'] for p in ps if p['team']==team) for team in (0,1)]
         r['team_result']=scores
         r['message']=(r['message']+' • '+('Teams tied' if scores[0]==scores[1] else DEFAULT_NAMES[0 if scores[0]>scores[1] else 1]+' team wins!'))
-    if r.get('format')=='tournament':
-        t=r['tournament'];rank=sorted(ps,key=lambda p:-p['score']);prior=None;points=0
+    if series(r):
+        t=r['tournament'];multiplier=2 if r.get('format')=='party_night' and t['round']==5 else 1;rank=sorted(ps,key=lambda p:-p['score']);prior=None;points=0
         for i,p in enumerate(rank):
             if p['score']!=prior:points=max(1,len(rank)-i);prior=p['score']
-            t['points'][p['id']]=t['points'].get(p['id'],0)+points
+            t['points'][p['id']]=t['points'].get(p['id'],0)+points*multiplier
         t['history'].append({'mode':r['mode'],'round':t['round'],'scores':{p['id']:p['score'] for p in ps}})
         if t['round']>=t['target'] and ps:
             best=max(t['points'].get(p['id'],0) for p in ps);leaders=[p['id'] for p in ps if t['points'].get(p['id'],0)==best]
@@ -66,18 +158,20 @@ def finalize(r):
 
 def reset_positions(r):
     for i,p in enumerate(gameplayers(r)):
-        p.update(x=100+(i%4)*235,y=150+(i//4)*240,score=0,alive=True,carry=None,dx=0,dy=0,action=False,last_input=0,vx=0,vy=0,g=1,finished=False,clues=0,evidence=[],strokes=0,dash_until=0,dash_ready=0,cursor_x=W/2,cursor_y=H/2,cursor_visible=False)
+        p.update(x=100+(i%4)*235,y=150+(i//4)*240,score=0,alive=True,carry=None,dx=0,dy=0,action=False,last_input=0,vx=0,vy=0,g=1,finished=False,clues=0,evidence=[],strokes=0,dash_until=0,dash_ready=0,cursor_x=W/2,cursor_y=H/2,cursor_visible=False,_score_previous=0,_score_gains=0,_late_score=0)
 def start(r,mode):
+    promote_queue(r,mode)
     r.update(mode=mode,phase='playing',until=now()+MODES[mode][1],message='',data={},started=now(),scored=False,team_result=None,round_id=secrets.token_hex(4))
-    r['mvp']=[];r['votes']={}
+    r['mvp']=[];r['votes']={};r['awards']=[];r.pop('_night_ballot_for',None)
     assign_teams(r)
-    if r.get('format')=='tournament':
+    if series(r):
         if not r.get('tournament'):new_tournament(r)
         r['tournament']['round']+=1
     reset_positions(r);d=r['data'];ps=gameplayers(r)
     conf=r.get('game_config',{}).get(mode,{})
     if mode not in ('tag','party') and isinstance(conf.get('duration'),int) and conf['duration']>0:r['until']=now()+max(20,min(180,conf['duration']))
     REGISTRY[mode].start(r)
+    r['_last_deadline']=r['until']
 def tick(r,dt,t):
     if r['phase']!='playing':return
     ps=gameplayers(r);d=r['data'];mode=r['mode']
@@ -97,36 +191,92 @@ def tick(r,dt,t):
 def snapshot(r,p):
     t=now()
     d=deepcopy(r['data'])
-    players=[{k:v for k,v in q.items() if k not in ('token','last','last_input','dx','dy','action','memory_index','input_seq','evidence','bot_target','bot_target_until','bot_next','last_chat','last_cheer','profile_id')} for q in gameplayers(r)]
+    players=[{k:deepcopy(v) if isinstance(v,(dict,list,set,tuple)) else v for k,v in q.items() if not k.startswith('_') and k not in ('token','last','last_input','dx','dy','action','memory_index','input_seq','evidence','bot_target','bot_target_until','bot_next','last_chat','last_cheer','profile_id')} for q in gameplayers(r)]
     plugin=REGISTRY.plugins.get(r['mode'])
     if plugin and hasattr(plugin,'public_players'):players=plugin.public_players(r,players)
     for q in players:
         q['dash']=max(0,round(q.pop('dash_until',0)-t,2));q['dash_cooldown']=max(0,round(q.pop('dash_ready',0)-t,2));q['speed_boost']=max(0,round(q.pop('speed_until',0)-t,2))
     if d and r['phase']!='lobby' and plugin and hasattr(plugin,'public'):d=plugin.public(r,p,d)
-    controller=r.get('layout')=='shared' and not p.get('display')
-    if controller:
+    controller=r.get('layout')=='shared' and not p.get('display') and not p.get('spectator')
+    if controller and r['phase']!='lobby':
+        players=[q if q['id']==p['id'] else {k:v for k,v in q.items() if k in SAFE_PEER_FIELDS} for q in players]
         # Controller-only clients never need board geometry, sprites, chess positions or ink.
         allowed={'holder','boom','countdown','round','last_event','recipe','progress','delivered','combo','best_combo','order_flash','stage','stage_until','show_until','memory_progress','voting','role','voted','evidence','collected','required','saboteur','drawer','word','guessed','turn','moving','notice','side','white','black','check','selected','goals','lastTeam','pause','order','lap','laps','gate','lockTime','sparkTime','winningTeam','team'}
         allowed.update(getattr(plugin,'CONTROLLER_KEYS',()))
         allowed.update({'trivia_round','trivia_total','question','options','answered','reveal','correct','explanation','turn_remaining','relay_round','relay_total','pulses','pulse_remaining','event','safe_remaining','timer','ready','remaining','target','next_stop','found','hiding','own_prop','tagger','delivery_target','goalLimit','map','beat','round_remaining','answer_locked','answered_count','flag_mode','pulse_index','pulse_attempted','pulse_feedback','pulse_results','goal_limit','serve','own_prop','map_title','transfer_count','powerups','case_title','case_brief','pack_name','afk_remaining'})
         d={k:v for k,v in d.items() if k in allowed}
-    return dict(code=r['code'],host=r['host'],phase=r['phase'],mode=r['mode'],round_id=r.get('round_id',''),seconds=max(0,round(r['until']-t,1)),players=players,you=p['id'],data=d,message=r['message'],display=p.get('display',False),controller=controller,layout=r.get('layout','devices'),format=r.get('format','casual'),round_count=r.get('round_count',3),team_result=deepcopy(r.get('team_result')),tournament=deepcopy(r.get('tournament')),catalog=MODES,profile=p.get('avatar','robot'),spectator=p.get('spectator',False),chat=r.get('chat',[]),votes=r.get('votes',{}),mvp=r.get('mvp',[]),game_config=r.get('game_config',{}),ready_required=r.get('ready_required',False),team_shuffle=r.get('team_shuffle',False),bot_level=r.get('bot_level','normal'),locked=r.get('locked',False),muted=r.get('muted',[]),cheers=r.get('cheers',[]),afk_skip=r.get('afk_skip',False),pack_summary=content_packs.pack_summary(r,r['mode']) if r['mode'] in ('trivia','relay','draw','mystery') else None,pack_catalog=PACK_CATALOG if r['phase']=='lobby' else None,spectators=[{'id':q['id'],'name':q['name'],'avatar':q.get('avatar','robot')} for q in r.get('spectators',{}).values()])
+    night=night_public(r,p)
+    return dict(code=r['code'],host=r['host'],phase=r['phase'],mode=r['mode'],round_id=r.get('round_id',''),seconds=max(0,round(r['until']-t,1)),players=players,you=p['id'],data=d,message=r['message'],display=p.get('display',False),controller=controller,layout=r.get('layout','devices'),format=r.get('format','casual'),round_count=r.get('round_count',3),team_result=deepcopy(r.get('team_result')),tournament=deepcopy(r.get('tournament')),party_night=night,awards=deepcopy(r.get('awards',[])) if r['phase']=='results' else [],catalog=MODES,bot_modes=BOT_MODES,profile=p.get('avatar','robot'),spectator=p.get('spectator',False),queued=p.get('queued',False),queued_count=len(queued_players(r)),chat=deepcopy(r.get('chat',[])),votes=deepcopy(r.get('votes',{})),mvp=list(r.get('mvp',[])),game_config=deepcopy(r.get('game_config',{})),ready_required=r.get('ready_required',False),team_shuffle=r.get('team_shuffle',False),bot_level=r.get('bot_level','normal'),locked=r.get('locked',False),muted=list(r.get('muted',[])),cheers=deepcopy(r.get('cheers',[])),afk_skip=r.get('afk_skip',False),pack_summary=content_packs.pack_summary(r,r['mode']) if r['mode'] in ('trivia','relay','draw','mystery') else None,pack_catalog=PACK_CATALOG if r['phase']=='lobby' else None,spectators=[{'id':q['id'],'name':q['name'],'avatar':q.get('avatar','robot'),'queued':bool(q.get('queued'))} for q in r.get('spectators',{}).values()])
 
+def recover_room(r,exc,stage='tick'):
+    """Keep other rooms alive and recover a failed game without logging private fields."""
+    _metric_counts['room_errors']+=1
+    mode=r.get('mode')
+    logging.getLogger('partygrid').warning('%s',json.dumps({'event':'room_recovered','stage':stage,'mode':mode if isinstance(mode,str) and mode in MODES else 'unknown','exception':type(exc).__name__}))
+    r.update(phase='lobby',data={},until=0,message='This round was interrupted. Start a new game from the lobby.',tournament=None,team_result=None,scored=True,recover_pending=False,mvp=[],votes={},awards=[])
+    r.pop('_night_ballot_for',None)
+    if not isinstance(r.get('mode'),str) or r['mode'] not in MODES:r['mode']='tag'
+    for p in gameplayers(r):p.update(dx=0,dy=0,score=0,alive=True,finished=False,carry=None,action=False)
+    promote_queue(r)
+
+def transport_state(code,token,view='',initial=False):
+    """The single LAN/online/browser serialization policy (already viewer-redacted)."""
+    r=rooms.get(code)
+    try:p=auth(r,token)
+    except Exception:
+        # Malformed room records have no reliably authenticatable members.
+        rooms.pop(code,None);return None
+    if not p:return None
+    p['last']=now()
+    try:
+        finalize(r);s=snapshot(r,p)
+    except Exception as exc:
+        try:recover_room(r,exc,'snapshot');s=snapshot(r,p)
+        except Exception:
+            rooms.pop(code,None);return None
+    # All transports need game definitions only on the initial full snapshot.
+    if not initial:s.pop('catalog',None);s.pop('pack_catalog',None)
+    if s['phase']!='lobby':
+        s.pop('game_config',None);s.pop('chat',None);s.pop('votes',None)
+        if s.get('tournament'):s['tournament']={k:v for k,v in s['tournament'].items() if k!='history'}
+    if view=='tv':s.pop('chat',None);s.pop('votes',None)
+    return s
+
+def _advance_room(key,r,dt,t):
+    # A lobby abandoned by every human consumes scarce room slots. An active
+    # host's normal state polling keeps its lobby alive indefinitely.
+    humans=[p for p in gameplayers(r) if not p.get('bot')]+([r['display']] if r.get('display') else [])
+    if r['phase']=='lobby' and humans and all(t-p.get('last',t)>LOBBY_IDLE_SECONDS for p in humans):
+        rooms.pop(key,None);_metric_counts['idle_lobbies_removed']+=1;return
+    for pid,p in list(r.get('spectators',{}).items()):
+        if t-p['last']>180:del r['spectators'][pid]
+    for pid,p in list(r['players'].items()):
+        if not p.get('bot') and t-p['last']>180:del r['players'][pid]
+    if r.get('display') and t-r['display']['last']>180:r.update(display=None,host='',phase='results',message='Shared screen disconnected. Create a new room.',until=0,scored=True)
+    if not any(not p.get('bot') for p in r['players'].values()) and not r.get('display'):rooms.pop(key,None);return
+    if r.get('layout')!='shared' and r['host'] not in r['players']:r['host']=next((p['id'] for p in gameplayers(r) if not p.get('bot')),next(iter(r['players']),''))
+    if r['phase']=='playing':
+        deadline=r['until'];r['_last_deadline']=deadline
+        tick(r,dt,t);score_progress(r,t,deadline)
+    finalize(r)
 def advance(dt,t=None):
-    t=now() if t is None else t
+    started=time.monotonic();t=now() if t is None else t
+    dt=min(.1,max(0,dt))
     for key,r in list(rooms.items()):
-        for pid,p in list(r.get('spectators',{}).items()):
-            if t-p['last']>180:del r['spectators'][pid]
-        for pid,p in list(r['players'].items()):
-            if not p.get('bot') and t-p['last']>180:del r['players'][pid]
-        if r.get('display') and t-r['display']['last']>180:r.update(display=None,host='',phase='results',message='Shared screen disconnected. Create a new room.',until=0,scored=True)
-        if not any(not p.get('bot') for p in r['players'].values()) and not r.get('display'):del rooms[key];continue
-        if r.get('layout')!='shared' and r['host'] not in r['players']:r['host']=next((p['id'] for p in gameplayers(r) if not p.get('bot')),next(iter(r['players']),''))
-        tick(r,min(.1,max(0,dt)),t);finalize(r)
+        try:_advance_room(key,r,dt,t)
+        except Exception as exc:
+            try:recover_room(r,exc)
+            except Exception:
+                # A malformed room record cannot be safely restored.
+                rooms.pop(key,None)
+    _metric_counts['ticks']+=1;_tick_samples.append((time.monotonic()-started)*1000)
+
 def action(r,p,a):
     if r['phase']!='playing' or not p['alive'] or p['finished'] or p.get('display'):return
-    REGISTRY[r['mode']].action(r,p,a,now())
-def api(a):
+    t=now();deadline=r['until'];r['_last_deadline']=deadline
+    REGISTRY[r['mode']].action(r,p,a,t)
+    score_progress(r,t,deadline)
+def api(a,source=None):
     op=a['op'];roomcode=str(a.get('code','')).upper()
     if op in ('create','join','spectate'):
         name=str(a.get('name','')).strip()[:20]
@@ -134,24 +284,32 @@ def api(a):
         avatar=a.get('avatar','robot')
         if avatar not in AVATARS:avatar='robot'
         if op=='create':
+            ADMISSION.create(source,rooms,now())
             if len(rooms)>=200:raise ValueError('Server full')
             roomcode=code()
             while roomcode in rooms:roomcode=code()
             layout='shared' if a.get('layout')=='shared' else 'devices'
-            rooms[roomcode]=dict(code=roomcode,host='',phase='lobby',players={},display=None,layout=layout,mode='tag',format='casual',round_count=3,tournament=None,team_result=None,data={},until=0,message='')
+            rooms[roomcode]=dict(code=roomcode,host='',phase='lobby',players={},display=None,layout=layout,mode='tag',format='casual',round_count=3,tournament=None,team_result=None,data={},until=0,message='',_admission_source=source)
         r=rooms.get(roomcode)
         if op=='create':
             v7_room.init(r);r['password']=str(a.get('password',''))[:32]
-        if not r:raise ValueError('Room code not found')
+        if op in ('join','spectate'):ADMISSION.join(source,bool(r),roomcode,now())
+        if not r:
+            ADMISSION.failed_join(source,False,roomcode,now());raise ValueError('Room code not found')
         if op in ('join','spectate') and r.get('locked'):raise ValueError('This room is locked')
-        if op in ('join','spectate') and r.get('password') and not secrets.compare_digest(r['password'].encode(),str(a.get('password','')).encode()):raise ValueError('Room password required or incorrect')
-        if op=='spectate':
+        if op in ('join','spectate') and r.get('password') and not secrets.compare_digest(r['password'].encode(),str(a.get('password','')).encode()):
+            ADMISSION.failed_join(source,True,roomcode,now());raise ValueError('Room password required or incorrect')
+        queued=op=='join' and r['phase']!='lobby'
+        if queued and len(r['players'])+len(queued_players(r))>=8:raise ValueError('Player and waiting seats are full. You can spectate.')
+        if op=='spectate' or queued:
             viewers=r.setdefault('spectators',{})
             if len(viewers)>=8:raise ValueError('Spectator seats full')
-            p=player(name,'#ffffff',avatar,True);p['spectator']=True;viewers[p['id']]=p
-            return dict(code=roomcode,token=p['token'],id=p['id'],display=True,spectator=True,controller=False,layout=r['layout'])
+            p=player(name,'#ffffff',avatar,True);p['spectator']=True;p['queued']=queued;viewers[p['id']]=p
+            profile=str(a.get('profile_id',''))
+            if re.fullmatch(r'[A-Za-z0-9_-]{8,64}',profile):p['profile_id']=profile
+            return dict(code=roomcode,token=p['token'],id=p['id'],display=True,spectator=True,queued=queued,controller=False,layout=r['layout'])
         if r['phase']!='lobby':raise ValueError('Round already started; wait for lobby')
-        if len(r['players'])>=8:raise ValueError('Room is full')
+        if len(r['players'])+len(queued_players(r))>=8:raise ValueError('Room is full')
         if op=='create' and r['layout']=='shared':
             p=player(name,'#ffffff',avatar,True);r['display']=p;r['host']=p['id']
         else:
@@ -197,12 +355,15 @@ def api(a):
     elif op=='ready' and not p.get('display'):
         p['ready']=bool(a.get('ready',True))
     elif op=='vote_game':
-        if a.get('mode') in MODES:r.setdefault('votes',{})[p['id']]=a['mode']
+        if r.get('format')=='party_night':
+            if p.get('display') or p.get('spectator') or a.get('mode') not in night_options(r):raise ValueError('Vote for one of the offered Party Night games between rounds')
+            r.setdefault('votes',{})[p['id']]=a['mode']
+        elif a.get('mode') in MODES:r.setdefault('votes',{})[p['id']]=a['mode']
     elif op=='room_settings':
         if r['host']!=p['id'] or r['phase']!='lobby':raise ValueError('Host lobby only')
         v7_room.settings(r,a)
     elif op=='add_bot':
-        if r['host']!=p['id'] or r['phase']!='lobby' or len(r['players'])>=8:raise ValueError('Host lobby only, maximum 8')
+        if r['host']!=p['id'] or r['phase']!='lobby' or len(r['players'])+len(queued_players(r))>=8:raise ValueError('Host lobby only, maximum 8')
         c=next(c for c in COLORS if c not in [q['color'] for q in gameplayers(r)])
         q=player('Bot '+str(len([q for q in gameplayers(r) if q.get('bot')])+1),c,'robot');q.update(bot=True,ready=True);r['players'][q['id']]=q
         assign_teams(r)
@@ -216,38 +377,43 @@ def api(a):
                 del r['players'][tid]
                 if r['phase']=='playing':
                     r.update(phase='lobby',data={},until=0,message='Host removed a player. Choose the next match.',tournament=None,team_result=None,scored=True)
+                    promote_queue(r)
             if tid in r.get('muted',[]):r['muted'].remove(tid)
         elif not p.get('display') and not target.get('bot') and not target.get('spectator'):r['host']=target['id']
         else:raise ValueError('Cannot transfer TV display or bot')
     elif op=='configure':
         if r['host']!=p['id'] or r['phase']!='lobby':raise ValueError('Host only')
         kind=a.get('format','casual')
-        if kind not in ('casual','teams','tournament'):raise ValueError('Unknown format')
-        r.update(format=kind,round_count=max(3,min(10,int(a.get('round_count',3)))),tournament=None,recover_pending=False)
+        if kind not in ('casual','teams','tournament','party_night'):raise ValueError('Unknown format')
+        r.update(format=kind,round_count=5 if kind=='party_night' else max(3,min(10,int(a.get('round_count',3)))),tournament=None,recover_pending=False,votes={})
+        r.pop('_night_ballot_for',None)
     elif op=='start':
         if r['host']!=p['id'] or r['phase']!='lobby':raise ValueError('Host only')
-        mode=a['mode']
+        mode=a.get('mode','random')
         if r.get('ready_required') and not all(q.get('ready',True) for q in gameplayers(r)):raise ValueError('Waiting for players to ready up')
-        if mode=='random':
+        if r.get('format')=='party_night':mode=night_selection(r)
+        elif mode=='random':
             options=[m for m in MODES if can_play(r,m)]
             if not options:raise ValueError('No compatible games')
             mode=random.choice(options)
         if not can_play(r,mode):raise ValueError('Choose a game compatible with your player count and format')
-        if r.get('format')=='tournament' and not (r.pop('recover_pending',False) and r.get('tournament')):new_tournament(r)
+        if series(r) and not (r.pop('recover_pending',False) and r.get('tournament')):new_tournament(r)
         start(r,mode)
     elif op=='next':
-        if r['host']!=p['id'] or r['phase']!='results' or r.get('format')!='tournament':raise ValueError('Host only')
+        if r['host']!=p['id'] or r['phase']!='results' or not series(r):raise ValueError('Host only')
         finalize(r)
-        if r['tournament'].get('winner'):raise ValueError('Tournament finished')
-        start(r,next_tournament_mode(r))
+        if r['tournament']['round']>=r['tournament']['target']:raise ValueError('Tournament finished')
+        start(r,night_selection(r) if r.get('format')=='party_night' else next_tournament_mode(r))
     elif op=='restart':
         if r['host']!=p['id'] or r['phase']!='results':raise ValueError('Host only')
+        if r.get('format')=='party_night':raise ValueError('Return to the lobby to start a new Party Night')
         if not can_play(r,r['mode']):raise ValueError('Not enough players for rematch')
         if r.get('format')=='tournament':new_tournament(r)
         start(r,r['mode'])
     elif op=='lobby':
         if r['host']!=p['id']:raise ValueError('Host only')
-        r.update(phase='lobby',data={},until=0,message='',tournament=None,team_result=None,recover_pending=False)
+        r.update(phase='lobby',data={},until=0,message='',tournament=None,team_result=None,recover_pending=False,votes={},awards=[])
+        r.pop('_night_ballot_for',None);promote_queue(r)
     elif op=='input' and not p.get('display'):
         dx=float(a.get('dx',0));dy=float(a.get('dy',0))
         if not math.isfinite(dx) or not math.isfinite(dy):raise ValueError('Invalid movement')

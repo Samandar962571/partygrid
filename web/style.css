@@ -277,3 +277,104 @@ body.playing.private-controls #game #controllerinstruction{display:none}
 
 /* V10 moderation & audience: keep gameplay canvas free of blocking overlays. */
 #game-connection{white-space:nowrap}#match-moderation{position:absolute;right:12px;top:65px;z-index:30;background:#192a43;border:1px solid #7895af;border-radius:10px;padding:9px;max-width:min(360px,85vw);color:#e5f7ff}#match-moderation[hidden]{display:none!important}#match-moderation summary{cursor:pointer;font-size:12px;font-weight:bold}#game-manage-players{max-height:35vh;overflow:auto}#audience-reaction{color:#f0e2ac;font-weight:bold;text-align:center;min-height:14px}#cheerbar{display:flex;justify-content:center;gap:6px;padding:4px}#cheerbar[hidden]{display:none}#cheerbar button{font-size:18px;min-height:32px;padding:4px 12px}#pack-label[hidden],#pack-upload-label[hidden]{display:none}#pack-upload{font-size:11px;min-width:0;max-width:100%}#resume-last{margin:4px 0 10px}
+
+/* V12 mobile-first fullscreen. The board occupies the available visual viewport;
+   touch controls float on top rather than taking space away from the arena. */
+#game-info,#game-settings{display:none}
+#fullscreen-nudge{position:absolute;z-index:12;top:8px;left:50%;transform:translateX(-50%);padding:6px 12px;min-height:34px;border-radius:20px;background:#102338df;border:1px solid #9cf4cb;color:#e2fff2;font-size:12px;font-weight:800;white-space:nowrap}
+#fullscreen-nudge[hidden]{display:none!important}
+body.playing #game #game-settings{display:inline-grid;place-items:center}
+body.playing #game #game-info{display:inline-grid;place-items:center}
+body.playing.touch-device #game{height:var(--pg-vh,100dvh);max-height:var(--pg-vh,100dvh);width:100%;padding:max(4px,env(safe-area-inset-top)) max(5px,env(safe-area-inset-right)) max(5px,env(safe-area-inset-bottom)) max(5px,env(safe-area-inset-left));grid-template-rows:auto auto auto minmax(0,1fr) auto auto auto;gap:2px}
+body.playing.touch-device #game .gamebar{background:#132139;box-shadow:none;min-height:34px;border-radius:8px}
+body.playing.touch-device #game #stage{background:#101a28;border-radius:6px;outline:0;box-shadow:none}
+body.playing.touch-device #game #board{outline:0;border-radius:4px}
+body.playing.touch-device #game #gamehint{font-size:clamp(10px,2vw,13px);line-height:1.2}
+body.playing.touch-device #game #game-error{z-index:31;position:absolute;top:42px;left:8px;max-width:80vw}
+body.playing #game #audience-reaction{position:absolute;z-index:21;left:50%;top:42px;transform:translateX(-50%);background:#142740e8;border-radius:12px;padding:6px 10px;pointer-events:none}
+body.playing #game #cheerbar{position:absolute;z-index:20;right:8px;bottom:8px;background:#142740e8;border-radius:10px}
+body.playing #game #match-moderation{top:42px;right:5px;max-width:80vw}
+body.playing.touch-device #game #match-moderation:not([open]){padding:4px 6px;opacity:.78}
+body.playing.touch-device #game #match-moderation:not([open]) summary{font-size:10px}
+body.playing.touch-device #game #fullscreen,body.playing.touch-device #game #quit,body.playing.touch-device #game #game-settings,body.playing.touch-device #game #game-info{min-width:36px;min-height:36px;width:36px;border-radius:9px;padding:3px}
+body.playing.touch-device #game .game-tools{gap:3px}
+body.playing.touch-device #game #game-connection{font-variant-numeric:tabular-nums;font-size:10px}
+body.playing.touch-device #game .controls .primary{min-width:44px!important;min-height:44px!important}
+body.playing.touch-device #game .aux-button{background:#a0cbff;color:#172c42;box-shadow:0 3px 0 #406d97;font-size:12px!important}
+body.playing.touch-device #game .playarea.action-only .leftcontrol{display:none!important}
+body.playing.touch-device #game .playarea.action-only{grid-template-columns:minmax(0,1fr) minmax(54px,105px);grid-template-areas:"board right"}
+body.playing.touch-device #game .private-controls #controllercard{overflow:auto}
+body.playing.touch-device #game #interactive{max-height:36vh;overflow-y:auto;overflow-x:auto;isolation:isolate}
+body.playing.touch-device #game #interactive button{min-height:40px;font-size:14px}
+body.playing.touch-device #game #interactive .swatch{min-width:35px;min-height:35px}
+body.playing.touch-device #game #interactive input[type=text],body.playing.touch-device #game #interactive input:not([type]){font-size:16px}
+body.playing.touch-device #game #scores{display:none!important}
+body.playing.touch-device.show-game-info #game #scores:not([hidden]){display:flex!important;position:absolute;z-index:23;top:76px;left:6px;right:6px;max-height:44px;background:#101d32de;border:1px solid #7393bb;border-radius:8px}
+body.playing.touch-device #game #gamehint:not(.essential-hint){display:none}
+body.playing.touch-device.show-game-info #game #gamehint:not([hidden]){display:block!important}
+body.playing.touch-device #game #guesslog{display:none}
+body.playing.touch-device.show-game-info #game #guesslog:not([hidden]){display:flex}
+body.playing.touch-device #game #postgame{max-width:min(94%,500px);max-height:calc(var(--pg-vh,100dvh) - 30px);padding:12px;border-radius:13px;z-index:30}
+#end-awards{display:flex;gap:7px;flex-wrap:wrap;margin:7px 0}
+#end-awards .award{padding:7px 9px;background:#223c57;border:1px solid #7ba6ba;border-radius:9px;font-size:12px;color:#fff0c1}
+body.reduced-motion *,body.reduced-motion *::before,body.reduced-motion *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+@media(orientation:landscape) and (max-height:620px){
+ body.playing.touch-device #game{grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-areas:"bar" "hint" "play" "inter";padding:max(1px,env(safe-area-inset-top)) max(2px,env(safe-area-inset-right)) max(2px,env(safe-area-inset-bottom)) max(2px,env(safe-area-inset-left));gap:1px}
+ body.playing.touch-device #game .gamebar{min-height:36px;padding:1px 5px!important;margin:0!important;gap:4px;border-radius:4px;border:0}
+ body.playing.touch-device #game .gamebar .eyebrow{font-size:clamp(11px,1.4vw,15px)}
+ body.playing.touch-device #game .countdown{font-size:19px;padding:0 6px}
+ body.playing.touch-device #game #gamehint{font-size:12px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;padding:2px 6px;min-height:0}
+ body.playing.touch-device:not(.controller-mode) #game .playarea{display:grid!important;grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)!important;grid-template-areas:"board"!important;min-height:0;position:relative;width:100%;height:100%;gap:0}
+ body.playing.touch-device:not(.controller-mode) #game #stage{margin:0!important;width:100%!important;height:100%!important;border-radius:3px}
+ body.playing.touch-device:not(.controller-mode) #game .leftcontrol{position:absolute!important;left:4px;right:auto;bottom:7px;width:clamp(70px,22vh,110px);height:auto;pointer-events:none;z-index:9}
+ body.playing.touch-device:not(.controller-mode) #game .rightcontrol{position:absolute!important;right:4px;left:auto;bottom:7px;width:clamp(65px,20vh,100px);height:auto;gap:6px;pointer-events:none;z-index:9}
+ body.playing.touch-device:not(.controller-mode) #game .joystick{width:100%!important;max-width:110px;opacity:.85;pointer-events:auto}
+ body.playing.touch-device:not(.controller-mode) #game .controls .primary{width:100%!important;max-width:94px;font-size:13px!important;pointer-events:auto;opacity:.92}
+ body.playing.touch-device:not(.controller-mode) #game .platform-controls .rightcontrol{width:clamp(60px,19vh,84px);gap:6px}
+ body.playing.touch-device:not(.controller-mode) #game .platform-controls #jump,body.playing.touch-device:not(.controller-mode) #game .platform-controls #action{width:100%!important;max-width:80px}
+ body.playing.touch-device.left-handed:not(.controller-mode) #game .leftcontrol{left:auto;right:4px}
+ body.playing.touch-device.left-handed:not(.controller-mode) #game .rightcontrol{right:auto;left:4px}
+ body.playing.touch-device #game #interactive{max-height:36vh!important;min-height:0;justify-content:center;flex-wrap:wrap;overflow:auto;gap:4px;padding:1px 3px}
+ body.playing.touch-device #game #interactive button{min-height:38px;font-size:13px;white-space:normal}
+ body.playing.touch-device #game #interactive:empty{display:none!important}
+ body.playing.touch-device #game #guesslog:not([hidden]){position:absolute;bottom:45px;left:8px;right:8px;background:#192b43e8;z-index:22}
+ body.playing.touch-device.controller-mode #game #controllercard{padding:6px!important;gap:3px;border-radius:8px}
+ body.playing.touch-device.controller-mode #game .joystick{width:min(100%,132px)!important;max-width:132px}
+ body.playing.touch-device.controller-mode #game .controls .primary{width:min(100%,104px)!important}
+ body.playing.touch-device.private-controls #game{grid-template-rows:auto minmax(0,1fr);grid-template-areas:"bar" "inter"}
+ body.playing.touch-device.private-controls #game #gamehint,body.playing.touch-device.private-controls #game #playarea{display:none!important}
+ body.playing.touch-device.private-controls #game #interactive{max-height:none!important;height:100%!important;min-height:0!important;margin:0;overflow:auto!important;display:flex!important;align-items:center;justify-content:center}
+ body.playing.touch-device.private-controls #game .v8-private{width:min(96%,780px);padding:3px}
+ body.playing.touch-device.private-controls #game .v8-grid button{min-height:38px}
+ body.playing.touch-device.private-controls #game .v8-private.bingo .v8-grid{max-width:min(52vw,370px);grid-template-columns:repeat(5,minmax(38px,1fr));gap:3px}
+ body.playing.touch-device.private-controls #game .v8-private.bingo .v8-grid button{min-height:38px;font-size:16px}
+ body.playing.touch-device.private-controls #game .v8-grid .v8-card{height:clamp(45px,18vh,70px);min-width:52px}
+ body.playing.touch-device #game[data-mode="trivia"] #interactive{max-height:40vh!important}
+ body.playing.touch-device #game[data-mode="trivia"] #interactive button{flex:1 1 42%;min-width:110px}
+ body.playing.touch-device #game #postgame .rank-row{padding:4px}
+ body.playing.touch-device #game #postgame #restart,body.playing.touch-device #game #postgame #back,body.playing.touch-device #game #postgame #another,body.playing.touch-device #game #postgame #next{width:auto;margin:3px;min-height:40px}
+ body.touch-device:not(.playing) main{max-width:100%;padding:8px max(8px,env(safe-area-inset-right)) 16px max(8px,env(safe-area-inset-left))}
+ body.touch-device:not(.playing) .hero{padding:14px 0;grid-template-columns:1fr;gap:4px}
+ body.touch-device:not(.playing) .hero h1{font-size:clamp(36px,8vh,52px)}
+ body.touch-device:not(.playing) .hero-art{display:none}
+ body.touch-device:not(.playing) .setup-grid{grid-template-columns:1fr 1fr;gap:8px}
+ body.touch-device:not(.playing) .setup-grid .panel{padding:12px}
+}
+/* Party Night voting: same server options in individual and shared controller views. */
+.night-votes{background:#1b3152;border:1px solid #7596bb;border-radius:12px;padding:10px;color:#e8f6ff}
+.night-votes strong{color:#d7f7a8;font-size:14px}.night-votes p{font-size:12px;margin:5px 0}
+.night-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.night-options button{min-height:42px;font-size:13px;white-space:normal}.night-options button.chosen{background:#b8f0b9;color:#152b25;border-color:#d7ffd0}
+.night-votes .primary{margin-top:8px}
+@media(max-width:540px){.night-options{grid-template-columns:1fr}.night-options button{min-height:40px}}
+#party-night-phone{max-height:100%;overflow:auto;width:100%}#party-night-phone .night-options{grid-template-columns:repeat(3,minmax(0,1fr))}
+/* Canvas is a replaced element. Explicitly override the legacy contain rule:
+   its CSS box alone can be full width while bitmap pixels stay letterboxed. */
+body.playing.touch-device #game #board{object-fit:fill!important}
+body.playing:not(.touch-device) #game #game-info{display:none!important}
+body.playing.touch-device:not(.show-game-info) #game #match-moderation:not([open]){display:none!important}
+@media(orientation:landscape) and (max-height:620px){
+ body.playing.touch-device:not(.controller-mode) #game .joystick{opacity:.77}
+ body.playing.touch-device:not(.controller-mode) #game .controls .primary{opacity:.82}
+}
+body.playing #game #interactive .wild-picker{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:12px;padding:0 5px}
+body.playing #game #interactive .wild-picker select{width:auto;min-width:90px;min-height:34px;margin:0;padding:3px 7px}

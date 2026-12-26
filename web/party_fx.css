@@ -1,0 +1,17 @@
+/* A restrained neon menu theme only. No fixed background or animation in live games. */
+body.arcade-neon:not(.playing){background:radial-gradient(ellipse at top left,#38266966,transparent 42%),radial-gradient(ellipse at top right,#0f6f7d44,transparent 40%),#101525}
+body.arcade-neon:not(.playing) .panel{border-color:#859bd044}
+body.arcade-neon:not(.playing) button.primary{background:linear-gradient(110deg,#a0f3c7,#84c6ff 65%,#c6a9fa);color:#12233b;border-color:#b7ddff}
+body.arcade-neon:not(.playing) .gamecard{border-color:#657fb766}
+@media(hover:hover) and (pointer:fine){body.arcade-neon:not(.playing) .gamecard:hover{border-color:#b6b0fd;box-shadow:0 5px 16px #20185399}}
+.fx-round-banner{position:fixed;z-index:26;pointer-events:none;left:50%;top:max(54px,calc(env(safe-area-inset-top) + 40px));transform:translateX(-50%);max-width:min(74vw,420px);text-align:center;padding:8px 22px;border-radius:12px;background:#102339ec;border:1px solid #8ae4c2;color:#eef8ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;animation:pg-round-banner 1.15s ease both}
+.fx-round-banner small{display:block;font-size:10px;font-weight:800;letter-spacing:1.4px;color:#b1f3d4}
+.fx-round-banner strong{font-size:clamp(14px,2.7vw,22px);font-weight:900;line-height:1.25}
+.fx-round-banner.fx-calm{animation:none}
+.fx-confetti{position:fixed;inset:0;z-index:32;pointer-events:none;overflow:hidden}
+.fx-confetti i{position:absolute;top:-16px;width:8px;height:12px;border-radius:2px;animation:pg-confetti 1.9s ease-out both}
+@keyframes pg-round-banner{0%{opacity:0;transform:translate(-50%,-6px)}15%,80%{opacity:1;transform:translate(-50%,0)}100%{opacity:0;transform:translate(-50%,-6px)}}
+@keyframes pg-confetti{0%{opacity:0;transform:translate3d(0,0,0) rotate(0)}10%{opacity:.9}90%{opacity:.65}100%{opacity:0;transform:translate3d(var(--fx-offset,0px),104vh,0) rotate(250deg)}}
+@media(prefers-reduced-motion:reduce){.fx-round-banner{animation:none}.fx-confetti{display:none!important}}
+body.reduced-motion .fx-round-banner{animation:none}
+body.reduced-motion .fx-confetti{display:none!important}

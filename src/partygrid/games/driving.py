@@ -1,6 +1,8 @@
 """Original arcade-only racing, bumper-car tag and soccer for PartyGrid."""
 import math, random
 
+CONTROLLER_KEYS=('goldenGoal',)
+
 MODES = {
     'race': ('Neon Circuit Racing', 100, 2, 8, 'Three fast laps. Follow numbered gates, recharge Nitro on cyan pads and race to the finish.', 'moveAction', False),
     'turbo': ('Turbo Tag', 75, 2, 8, 'Catch the glowing spark, dodge or bump rivals, and recharge Boost on the glowing pads.', 'moveAction', False),
@@ -60,11 +62,11 @@ def players(r):return list(r['players'].values())
 def start(r):
     d=r['data'];mode=r['mode'];ps=players(r);cfg=_config(r);power=cfg.get('powerups') is not False
     for p in ps:
-        p.update(vx=0,vy=0,heading=0,boostCooldown=0.0,boostTime=0.0,kickCooldown=0.0,kickBuffer=0.0,kickNear=False,padCooldown=0.0,kicks=0,feedback='',feedbackTime=0.0,score=0,finished=False,alive=True)
+        p.update(vx=0,vy=0,heading=0,trail=[],drifting=False,boostCooldown=0.0,boostTime=0.0,kickCooldown=0.0,kickBuffer=0.0,kickNear=False,shotCharge=0.0,padCooldown=0.0,kicks=0,feedback='',feedbackTime=0.0,score=0,finished=False,alive=True)
     if mode=='race':
         mapid=_choice(cfg.get('map'),TRACKS,'classic');tr=TRACKS[mapid];rx,ry=tr['rx'],tr['ry']
         laps=_integer(cfg.get('laps'),(2,3,5),3)
-        d.update(map=mapid,mapName=tr['name'],track={k:tr[k] for k in ('rx','ry','inner','outer')},laps=laps,totalGates=laps*4,powerups=power,
+        d.update(elapsed=0.0,map=mapid,mapName=tr['name'],track={k:tr[k] for k in ('rx','ry','inner','outer')},laps=laps,totalGates=laps*4,powerups=power,
                  boostPads=[dict(x=CX+rx*math.cos(a),y=CY+ry*math.sin(a)) for a in tr['padAngles']] if power else [],
                  gates=[dict(x=CX+rx*math.cos(a),y=CY+ry*math.sin(a),angle=a) for a in GATES],order=[])
         for i,p in enumerate(ps):
@@ -72,21 +74,21 @@ def start(r):
             a=math.pi-.26*(i//2)
             q=tr['inner']+.11 if i%2==0 else tr['outer']-.12
             p.update(x=CX+q*rx*math.cos(a),y=CY+q*ry*math.sin(a),heading=-math.pi/2,gate=0,lap=0,score=0,
-                     lapTarget=laps,mapName=tr['name'],powerups=power)
+                     drift=0.0,drifting=False,lapStart=0.0,lastLap=0.0,bestLap=0.0,trail=[],trailClock=0.0,lapTarget=laps,mapName=tr['name'],powerups=power)
     elif mode=='turbo':
         mapid=_choice(cfg.get('map'),TURBO_MAPS,'classic');name,blocks,pads=TURBO_MAPS[mapid]
         d.update(map=mapid,mapName=name,powerups=power,holder=random.choice(ps)['id'] if ps else None,lockTime=1.15,sparkTime=0.0,
                  chargePads=[dict(x=x,y=y,wait=0.0) for x,y in pads] if power else [],
-                 blocks=[dict(x=x,y=y,w=w,h=h) for x,y,w,h in blocks])
+                 blocks=[dict(x=x,y=y,w=w,h=h) for x,y,w,h in blocks],portals=[dict(x=90,y=105),dict(x=870,y=435)] if power else [])
         for i,p in enumerate(ps):
             a=math.tau*i/max(1,len(ps))
-            p.update(x=CX+330*math.cos(a),y=CY+190*math.sin(a),heading=a+math.pi,holdTime=0.0,mapName=name,powerups=power)
+            p.update(x=CX+330*math.cos(a),y=CY+190*math.sin(a),heading=a+math.pi,holdTime=0.0,portalCooldown=0.0,stun=0.0,mapName=name,powerups=power)
     elif mode=='soccer':
         if {p.get('team') for p in ps}!={0,1}:
             for i,p in enumerate(ps):p['team']=i%2
         mapid=_choice(cfg.get('map'),SOCCER_MAPS,'classic');rules=SOCCER_MAPS[mapid]
         d.update(map=mapid,mapName=rules['name'],powerups=power,goalMin=rules['goalMin'],goalMax=rules['goalMax'],friction=rules['friction'],rebound=rules['rebound'],
-                 goals=[0,0],ball=dict(x=CX,y=CY,vx=0.0,vy=0.0,flash=0.0,lastTouch=None),pause=.75,lastTeam=-1,
+                 goals=[0,0],goldenGoal=False,ball=dict(x=CX,y=CY,vx=0.0,vy=0.0,flash=0.0,lastTouch=None),pause=.75,lastTeam=-1,
                  goalLimit=_integer(cfg.get('goalLimit'),(3,5,7),3 if len(ps)==2 else 5))
         _soccer_reset(r)
 
@@ -99,7 +101,7 @@ def _soccer_reset(r):
         count=counts[team];counts[team]+=1
         p.update(goalLimit=d['goalLimit'],mapName=d['mapName'],powerups=d['powerups'],x=(270 if team==0 else 690)+(count//2)*(-115 if team==0 else 115),
                  y=(190+count%2*160),vx=0.0,vy=0.0,heading=0 if team==0 else math.pi,
-                 kickCooldown=0.0,kickBuffer=0.0,kickNear=False,boostCooldown=0.0,boostTime=0.0)
+                 kickCooldown=0.0,kickBuffer=0.0,kickNear=False,shotCharge=0.0,boostCooldown=0.0,boostTime=0.0)
 
 def _smooth_move(p,dt,maxspeed,accel=12):
     dx,dy=input_dir(p)
@@ -137,7 +139,7 @@ def _recharge(p):
     p['padCooldown']=2.5
     _feedback(p,'NITRO READY!')
 
-def _kick(p,ball,d=None):
+def _kick(p,ball,d=None,ps=()):
     dx=ball['x']-p['x'];dy=ball['y']-p['y']
     di=math.hypot(dx,dy)
     if di>65:return False
@@ -149,11 +151,18 @@ def _kick(p,ball,d=None):
     if ax*ux+ay*uy>.55:ux,uy=unit(ux*.48+ax*.52,uy*.48+ay*.52)
     ball['x']=p['x']+ux*max(31,di);ball['y']=p['y']+uy*max(31,di)
     p['kicks']=p.get('kicks',0)+1
-    powered=(d is None or d.get('powerups',True)) and p['kicks']%3==0
+    powered=(d is None or d.get('powerups',True)) and (p['kicks']%3==0 or p.get('shotCharge',0)>=.85)
     speed=690 if powered else 565
+    # A directionally aligned teammate receives a softer assisted pass.
+    if not powered:
+        for q in ps:
+            if q is p or q.get('team')!=p.get('team'):continue
+            tx,ty=q['x']-ball['x'],q['y']-ball['y'];dist=math.hypot(tx,ty)
+            if 65<dist<280 and ax*(tx/dist)+ay*(ty/dist)>.96 and ux*(tx/dist)+uy*(ty/dist)>.75:
+                ux,uy=tx/dist,ty/dist;speed=430;break
     ball.update(vx=ux*speed,vy=uy*speed,flash=.35 if powered else .22,lastTouch=p['id'])
-    p['kickCooldown']=KICK_COOLDOWN;p['kickBuffer']=0
-    _feedback(p,'POWER SHOT!' if powered else 'SUPER KICK!',.55)
+    p['kickCooldown']=KICK_COOLDOWN;p['kickBuffer']=0;p['shotCharge']=0.0
+    _feedback(p,'POWER SHOT!' if powered else 'PASS!' if speed==430 else 'SUPER KICK!',.55)
     return True
 
 def tick(r,dt,t):
@@ -164,10 +173,24 @@ def tick(r,dt,t):
         for k in ('boostCooldown','boostTime','kickCooldown','kickBuffer','padCooldown','feedbackTime'):
             p[k]=max(0.0,p.get(k,0.0)-dt)
     if mode=='race':
+        d['elapsed']+=dt
         for p in ps:
             if p.get('finished'): continue
-            nx,ny=_smooth_move(p,dt,335 if p['boostTime'] else 225,10)
+            dx,dy=input_dir(p)
+            speed=math.hypot(p['vx'],p['vy'])
+            # Cartoon slip meter: turning while rolling builds a free arcade boost.
+            turn=abs(dx*p['vy']-dy*p['vx'])/max(speed,1)
+            p['drifting']=speed>100 and turn>.40 and not p['boostTime']
+            p['drift']=clamp(p['drift']+dt*(.85 if p['drifting'] else -.14),0,1)
+            if p['drift']>=1:
+                p['drift']=0;_recharge(p);_feedback(p,'DRIFT BOOST!',.9)
+            nx,ny=_smooth_move(p,dt,335 if p['boostTime'] else 225,7 if p['drifting'] else 10)
             p['x'],p['y']=_track_bound(nx,ny,d.get('track'))
+            p['trailClock']+=dt
+            if p['trailClock']>=.09:
+                p['trailClock']=0
+                if p['drifting'] or p['boostTime']:p['trail']=(p['trail']+[[round(p['x'],1),round(p['y'],1),round(p['heading'],2)]])[-8:]
+                elif p['trail']:p['trail'].pop(0)
             if p['padCooldown']<=0 and any(math.hypot(p['x']-a['x'],p['y']-a['y'])<24 for a in d.get('boostPads',[])):
                 _recharge(p)
             gate=p['gate'];angle=point_angle(p['x'],p['y'],d.get('track'))
@@ -175,6 +198,10 @@ def tick(r,dt,t):
                 p['score']+=1
                 p['gate']=(gate+1)%4
                 p['lap']=p['score']//4
+                if gate==3:
+                    p['lastLap']=round(d['elapsed']-p['lapStart'],2)
+                    p['bestLap']=min(p['bestLap'] or p['lastLap'],p['lastLap'])
+                    p['lapStart']=d['elapsed']
                 _feedback(p,'LAP '+str(p['lap'])+' COMPLETE!' if gate==3 else 'CHECKPOINT!',.85)
                 if p['score']>=d.get('totalGates',TOTAL_GATES):
                     p['finished']=True
@@ -192,8 +219,16 @@ def tick(r,dt,t):
         if not holder and ps:
             holder=random.choice(ps);d['holder']=holder['id'];d['lockTime']=1
         for p in ps:
-            nx,ny=_smooth_move(p,dt,355 if p['boostTime'] else (188 if p is holder else 226))
+            p['portalCooldown']=max(0,p['portalCooldown']-dt);p['stun']=max(0,p['stun']-dt)
+            speed=355 if p['boostTime'] else (188 if p is holder else 226)
+            nx,ny=_smooth_move(p,dt,speed*(.62 if p['stun'] else 1))
             p['x'],p['y']=_turbo_bound(p,nx,ny,d)
+            portals=d.get('portals',[])
+            if p['portalCooldown']<=0:
+                for i,g in enumerate(portals):
+                    if math.hypot(p['x']-g['x'],p['y']-g['y'])<24:
+                        target=portals[1-i];p.update(x=target['x'],y=target['y'],portalCooldown=3.0)
+                        _feedback(p,'WARP!',.7);break
             for a in d.get('chargePads',[]):
                 if a['wait']<=0 and p['padCooldown']<=0 and math.hypot(p['x']-a['x'],p['y']-a['y'])<25:
                     _recharge(p);a['wait']=4.0;break
@@ -212,6 +247,7 @@ def tick(r,dt,t):
                     if not (ux or uy):ux,uy=math.cos(new['heading']),math.sin(new['heading'])
                     new['vx']+=ux*76;new['vy']+=uy*76
                     holder['vx']-=ux*100;holder['vy']-=uy*100
+                    holder['stun']=.35;holder['boostCooldown']=min(holder['boostCooldown'],.65)
     elif mode=='soccer':
         if d['pause']>0:
             d['pause']=max(0,d['pause']-dt);return
@@ -222,8 +258,9 @@ def tick(r,dt,t):
             p['x'],p['y']=clamp(nx,28,W-28),clamp(ny,72,H-27)
             vx=ball['x']-p['x'];vy=ball['y']-p['y'];di=math.hypot(vx,vy)
             p['kickNear']=di<=65
+            p['shotCharge']=clamp(p['shotCharge']+dt*(1 if p['kickNear'] and p['kickCooldown']<=0 else -1.5),0,1)
             if p['kickBuffer']>0 and p['kickCooldown']<=0 and p['kickNear']:
-                if _kick(p,ball,d):continue
+                if _kick(p,ball,d,ps):continue
             # Do not erase the clean shot on the very next contact frame.
             if di<29 and not (ball['flash']>.1 and ball.get('lastTouch')==p['id']):
                 ux,uy=unit(vx,vy)
@@ -243,7 +280,7 @@ def tick(r,dt,t):
             team=1 if ball['x']<20 else 0
             d['goals'][team]+=1;d['lastTeam']=team;d['pause']=1.3
             for p in ps:p['score']=d['goals'][p.get('team',0)]
-            if d['goals'][team]>=d['goalLimit']:
+            if d.get('goldenGoal') or d['goals'][team]>=d['goalLimit']:
                 finish(r,('Blue' if team==0 else 'Pink')+' team wins!')
                 return
             _soccer_reset(r)
@@ -259,12 +296,15 @@ def action(r,p,a,t):
     elif mode=='soccer' and not d['pause'] and p.get('kickCooldown',0)<=0:
         # Short leniency window makes mobile taps register when the ball is
         # just outside reach and enters the kick radius on the next ticks.
-        if not _kick(p,d['ball'],d):p['kickBuffer']=.25
+        if not _kick(p,d['ball'],d,players(r)):p['kickBuffer']=.25
 
 def timeout(r):
     d=r['data'];ps=players(r)
     if r['mode']=='soccer':
-        a,b=d['goals'];finish(r,'Buzzer! Match tied.' if a==b else ('Blue' if a>b else 'Pink')+' team wins at the buzzer!')
+        a,b=d['goals']
+        if a==b and not d.get('goldenGoal'):
+            d['goldenGoal']=True;r['until']+=25;d['pause']=1.3;d['lastTeam']=-1;_soccer_reset(r);return
+        finish(r,'Buzzer! Match tied.' if a==b else ('Blue' if a>b else 'Pink')+' team wins at the buzzer!')
     elif ps:
         rank=sorted(ps,key=lambda p:p['score'],reverse=True)
         if len(rank)>1 and rank[0]['score']==rank[1]['score']:finish(r,'Time up! Shared first place.')

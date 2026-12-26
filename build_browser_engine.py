@@ -3,7 +3,7 @@ from pathlib import Path
 from zipfile import ZipFile,ZIP_DEFLATED
 ROOT=Path(__file__).resolve().parent
 PKG=ROOT/'src'/'partygrid'
-PURE=('__init__.py','common.py','registry.py','engine.py','room_features.py','browser_bridge.py','content_packs.py')
+PURE=('__init__.py','common.py','registry.py','engine.py','room_features.py','browser_bridge.py','content_packs.py','access.py')
 target=ROOT/'web'/'local-engine.zip'
 with ZipFile(target,'w',ZIP_DEFLATED) as z:
  for name in PURE:
