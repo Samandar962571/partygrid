@@ -1,0 +1,40 @@
+name: PartyGrid CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install Python package and test tools
+        run: python -m pip install -e '.[online,dev]'
+      - name: Install development Canvas and JS parser
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build web assets and browser engine archive
+        run: |
+          python build_browser_engine.py
+          python scripts/build_assets.py
+      - name: Check modern and ES5 legacy JavaScript
+        run: npm run check:js
+      - name: Run game, transport, browser archive and native Canvas regressions
+        env:
+          PARTYGRID_REQUIRE_CANVAS: "1"
+        run: python -m pytest -q

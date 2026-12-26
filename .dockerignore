@@ -1,0 +1,13 @@
+.git
+.github
+node_modules
+__pycache__
+**/__pycache__
+.pytest_cache
+data
+.env
+.env.*
+*.egg-info
+tests
+dist
+build

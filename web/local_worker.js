@@ -10,7 +10,7 @@ async function initialize(){
   postMessage({type:'progress',text:'Starting the 32 local game modes…'});
   const r=await fetch('/local-engine.zip');if(!r.ok)throw Error('Local game engine is missing');
   py.FS.writeFile('/tmp/local-engine.zip',new Uint8Array(await r.arrayBuffer()));
-  py.runPython("import sys\nsys.path.insert(0, '/tmp/local-engine.zip')\nfrom browser_bridge import request, states, advance");
+  py.runPython("import sys\nsys.path.insert(0, '/tmp/local-engine.zip')\nfrom partygrid.browser_bridge import request, states, advance");
   requestFn=py.globals.get('request');statesFn=py.globals.get('states');advanceFn=py.globals.get('advance');ready=true;
   const ticker=setInterval(()=>{try{advanceFn()}catch(e){clearInterval(ticker);postMessage({type:'fatal',error:'Local game simulation stopped: '+String(e).slice(0,180)})}},33);
   postMessage({type:'ready'});

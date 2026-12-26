@@ -1,0 +1,66 @@
+PARTYGRID V9 — Browser-only Local Play (beta)
+===========================================
+Existing Online Private Rooms remain unchanged. Local mode hosts all 32 games
+inside the host's browser. No Python/BAT/app installation on a player's device.
+The first host browser load automatically downloads Pyodide WebAssembly from
+jsDelivr; subsequent loads usually use the browser cache. Guests don't load the
+game engine. The host tab must stay open and awake.
+
+Render is only a pairing/signaling service in Local mode. The WebRTC connection
+uses host ICE candidates (no TURN relay). The signaling server never receives
+game actions, room passwords, player game tokens, or game snapshots. The match
+continues on the direct channel if the signaling service disconnects; reconnecting
+or inviting new peers needs the internet connection again. Same trusted Wi-Fi or
+hotspot is recommended. Guest-network isolation, firewall, older browsers, or
+other network restrictions can prevent direct connections. Online mode remains
+available. Do not disable firewall protection or browser security to force a match.
+
+Modern Chrome/Edge and other current browsers are the target. Shared screen can
+be hosted by a modern browser (PC, tablet, or compatible TV), with phones as
+controllers. The older legacy /tv route still supports existing online play,
+not a browser-Python host. Use the main modern game page for Local shared-screen.
+Physical phones and TVs still need validation.
+
+Update your existing GitHub repo at:
+  https://github.com/Samandar962571/partygrid/upload/main
+Upload these four ROOT files:
+  Dockerfile
+  online_server.py
+  build_browser_engine.py
+  browser_bridge.py
+Commit e.g. "V9 local browser engine and signaling".
+
+Then upload the four WEB files at:
+  https://github.com/Samandar962571/partygrid/upload/main/web
+  index.html
+  app.js
+  local_p2p.js
+  local_worker.js
+Commit e.g. "V9 peer-to-peer Local Play".
+
+Do not upload this instruction file or ZIP as game source. The Dockerfile generates
+local-engine.zip from your existing Python game modules automatically on every
+Render build. No new Python package is needed beyond the existing aiohttp.
+
+Wait for the latest Render deployment to be Live. Verify at:
+  https://partygrid.onrender.com/health
+Expect "transport":"websocket-v8.1" and "local_transport":"webrtc-browser-v9".
+
+PLAY:
+  1. Hard refresh https://partygrid.onrender.com/
+  2. Host: select Local Wi-Fi Play, enter nickname, Create Room (first engine
+     loading may take a while). Share QR or six-character LOCAL room code.
+  3. Friend: same Wi-Fi, open QR, or select Local Wi-Fi Play and enter room code.
+  4. Start any game. Connection indicator shows LOCAL P2P rather than ONLINE.
+  5. Host phone/browser stays open. Guests may refresh and attempt to resume but
+     host refresh ends that browser-hosted room.
+  6. For online play across locations choose Online Private Rooms.
+
+Verified locally: all 32 Python game modes loaded/run in actual Pyodide WASM;
+production local P2P script negotiated real WebRTC data channels through
+the local signaling server using a permitted loopback interface in Node, and
+match continued after the server was stopped. Private shared-screen card hands,
+reconnect, and online HTTP/WebSocket regression passed. Real headless Chromium
+loaded the host worker and registered a room, but the test environment prevents
+network interface enumeration, so full Chromium-to-Chromium LAN negotiation and
+physical phone-to-phone Wi-Fi could not be verified. This is a browser-local beta.

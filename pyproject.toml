@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "partygrid"
+version = "10.0.0"
+description = "Original multiplayer party arcade with shared authoritative rules"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+online = ["aiohttp>=3.10,<4"]
+dev = ["pytest>=8,<9", "Pillow>=10,<13"]
+
+[project.scripts]
+partygrid-lan = "partygrid.lan_server:run"
+partygrid-online = "partygrid.online_server:run"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["checks", "__pycache__", ".pytest_cache"]
+pythonpath = ["src", "tests"]
+addopts = "-ra"
+markers = [
+  "integration: starts a loopback LAN or online transport server",
+  "native_canvas: Node native Canvas rendering and simulated UI checks"
+]

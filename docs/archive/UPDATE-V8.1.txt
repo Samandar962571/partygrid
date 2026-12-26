@@ -1,0 +1,28 @@
+PartyGrid V8.1 — Online Performance Update
+=========================================
+This patch keeps all 32 games and the LAN server unchanged. It changes only the
+Render deployment transport and two client JavaScript files.
+
+GitHub:
+1. Extract the ZIP. Upload Dockerfile (replace existing) and online_server.py
+   (new) to the repository ROOT. Commit: V8.1 async online server.
+2. Open the repository's web folder. Upload app.js and tv.js there, replacing
+   the existing files. Commit: V8.1 WebSocket clients.
+3. Render automatically redeploys on commit if enabled. Wait for Live.
+   The existing public URL stays the same. Re-open/refresh old tabs.
+
+Do not upload files to the wrong directory, and do not upload this instruction
+file unless desired. No paid plan or API key is needed. If you want to avoid
+two automatic builds, temporarily set Auto-Deploy Off in Render, complete
+both GitHub commits, then select Manual Deploy > Deploy latest commit.
+
+The new Dockerfile installs aiohttp (3.10–3.x) and runs online_server.py,
+which supports WebSockets (WSS) with authenticated first messages, server
+authoritative game logic, private controller payloads, and HTTP fallback.
+The Windows START-WINDOWS.bat still runs server.py normally without dependencies.
+
+How to check: open your deployed URL + /health; the response should contain
+"transport":"websocket-v8.1". Create or join a room. The header shows LIVE and
+a round-trip ping if WSS connects. Older TV browsers can fall back to HTTP.
+Free Render resource limits and network routing still influence latency.
+A cold start or restart can still take time and reset rooms.
