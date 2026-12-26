@@ -378,3 +378,31 @@ body.playing.touch-device:not(.show-game-info) #game #match-moderation:not([open
 }
 body.playing #game #interactive .wild-picker{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:12px;padding:0 5px}
 body.playing #game #interactive .wild-picker select{width:auto;min-width:90px;min-height:34px;margin:0;padding:3px 7px}
+
+/* Portrait: keep the fullscreen prompt below the HUD */
+@media (orientation:portrait){
+ body.playing.touch-device #game .playarea{position:relative}
+ body.playing.touch-device #game #fullscreen-nudge{top:8px;margin:0;transform:translateX(-50%)}
+}
+
+/* Portrait HUD: give the title its own row when the controls cannot fit. */
+@media (orientation:portrait){
+ body.playing.touch-device #game .gamebar{flex-wrap:wrap;gap:3px 6px}
+ body.playing.touch-device #game .game-title{flex:1 1 110px;min-width:0}
+ body.playing.touch-device #game .gamebar .eyebrow{white-space:normal;overflow-wrap:anywhere}
+ body.playing.touch-device #game .game-tools{flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end;margin-left:auto;max-width:100%;min-width:0}
+}
+
+/* Mobile viewport guard: a stale visualViewport height must never push controls below the screen. */
+body.playing.touch-device #game{height:var(--pg-vh,100vh);max-height:100vh;min-height:0}
+@supports (height:100dvh){
+ body.playing.touch-device #game{height:min(100dvh,var(--pg-vh,100dvh));max-height:100dvh}
+}
+@media (orientation:landscape) and (max-height:620px){
+ body.playing.touch-device:not(.controller-mode) #game .playarea{max-height:100%;min-height:0}
+ body.playing.touch-device:not(.controller-mode) #game .leftcontrol,
+ body.playing.touch-device:not(.controller-mode) #game .rightcontrol{bottom:12px;max-height:calc(100% - 24px)}
+ body.playing.touch-device:not(.controller-mode) #game .rightcontrol{gap:4px}
+ body.playing.touch-device:not(.controller-mode) #game .joystick{max-width:clamp(48px,22dvh,104px)}
+ body.playing.touch-device:not(.controller-mode) #game .controls .primary{max-width:clamp(44px,19dvh,86px);flex-shrink:1}
+}

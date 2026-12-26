@@ -18,7 +18,10 @@ function putText(id,v){const e=$(id),n=String(v??'');if(e.textContent!==n)e.text
 function putHTML(id,v){const e=$(id);if(e.dataset.rendered!==v){e.innerHTML=v;e.dataset.rendered=v}}
 function notice(s){putText('notice',s||'');putText('game-error',s||'');$('game-error').hidden=!s}
 function fitBoardSize(w,h){return PGCore.fitBoardSize(w,h,mobile&&window.innerWidth>window.innerHeight&&(store.get('pg-arena-fit')||'fill')==='fill')}
-function syncViewport(){const h=window.visualViewport?.height||window.innerHeight;document.documentElement.style.setProperty('--pg-vh',Math.round(h)+'px');fitCanvas()}
+// Android can report an old visual viewport during fullscreen/rotation. Never use a height larger than the layout viewport.
+function syncViewport(){const dims=[window.visualViewport?.height,window.innerHeight,document.documentElement.clientHeight].filter(h=>Number.isFinite(h)&&h>0);const h=Math.min(...dims);if(Number.isFinite(h))document.documentElement.style.setProperty('--pg-vh',Math.floor(h)+'px');fitCanvas()}
+let viewportSettle=0;
+function settleViewport(){syncViewport();requestAnimationFrame(syncViewport);clearTimeout(viewportSettle);viewportSettle=setTimeout(syncViewport,220)}
 function isFullscreen(){return !!(document.fullscreenElement||document.webkitFullscreenElement)}
 function nudgeFullscreen(){const e=$('fullscreen-nudge');e.hidden=!mobile||isFullscreen()||!S||S.phase!=='playing'||S.display||!(document.documentElement.requestFullscreen||document.documentElement.webkitRequestFullscreen)}
 
@@ -29,7 +32,7 @@ function fitCanvas(){
  if(cv.style.width!==cw+'px')cv.style.width=cw+'px';if(cv.style.height!==ch+'px')cv.style.height=ch+'px';
 }
 if(typeof ResizeObserver!=='undefined'){new ResizeObserver(fitCanvas).observe($('stage'))}
-window.addEventListener('resize',syncViewport);window.visualViewport?.addEventListener('resize',syncViewport);document.addEventListener('fullscreenchange',()=>{syncViewport();nudgeFullscreen()});document.addEventListener('webkitfullscreenchange',()=>{syncViewport();nudgeFullscreen()});syncViewport();
+window.addEventListener('resize',settleViewport);window.visualViewport?.addEventListener('resize',settleViewport);window.addEventListener('orientationchange',settleViewport);document.addEventListener('fullscreenchange',()=>{settleViewport();nudgeFullscreen()});document.addEventListener('webkitfullscreenchange',()=>{settleViewport();nudgeFullscreen()});syncViewport();
 function esc(t){return String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function avatarMarkup(id){return avatars[id]||avatars.robot}
 function selectAvatar(id){const won=Number(JSON.parse(store.get('pg-stats')||'{}').wins||0),unlock={star:1,crown:3,dragon:5,wizard:10};if(unlock[id]&&won<unlock[id])id='robot';avatar=id;store.set('pg-avatar',id);$('avatars').innerHTML=Object.entries(avatars).map(([key,v])=>{const locked=unlock[key]&&won<unlock[key];return '<button type="button" class="avatar-option '+(avatar===key?'selected':'')+'" data-avatar="'+key+'" aria-label="'+key+'" title="'+(locked?'Unlock after '+unlock[key]+' wins':key)+'" '+(locked?'disabled':'')+'>'+v+'</button>'}).join('');document.querySelectorAll('[data-avatar]').forEach(b=>b.onclick=()=>selectAvatar(b.dataset.avatar))}
