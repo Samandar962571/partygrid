@@ -39,19 +39,39 @@ document.querySelectorAll('[data-layout]').forEach(b=>{
  b.onclick=()=>layout(b.dataset.layout);
  b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '||e.keyCode===13){e.preventDefault();layout(b.dataset.layout)}}
 });layout(params.get('host')==='tv'?'shared':'devices');
-async function req(a){let r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...session,...a})});let b=await r.json();if(!r.ok||b.error)throw Error(b.error||'Connection error');return b}
+let liveSocket=null,liveReady=false,livePing=0,liveSequence=0,livePending=new Map(),lastInputSend=0,streamRetry=0;
+async function req(a){
+ if(session&&liveReady&&liveSocket?.readyState===1&&!['create','join','spectate'].includes(a.op)){
+  if(['input','cursor'].includes(a.op)){if(liveSocket.bufferedAmount<32000||a.op==='input'&&!a.dx&&!a.dy){liveSocket.send(JSON.stringify({type:'op',action:a}));return {ok:true}}throw Error('Connection busy')}
+  const rid=++liveSequence;
+  return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{livePending.delete(rid);reject(Error('Server response timed out. Please retry if needed.'))},8000);livePending.set(rid,{resolve,reject,timer});try{liveSocket.send(JSON.stringify({type:'op',rid,action:a}))}catch(e){clearTimeout(timer);livePending.delete(rid);reject(e)}})
+ }
+ let r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...session,...a})});let b=await r.json();if(!r.ok||b.error)throw Error(b.error||'Connection error');return b
+}
+function receiveState(data,ms,stream=false){S=data;catalog=data.catalog||catalog;$('connection').textContent='● '+(stream?'LIVE · ':'')+(ms?Math.round(ms)+'ms':'Connected');render();rememberReplay(data);if(window.V7UI)V7UI.update(S)}
+function stream(current){
+ return new Promise(resolve=>{
+  let sock,done=false,established=false,timeout=null,pingTimer=null;
+  const cleanup=()=>{if(done)return;done=true;clearTimeout(timeout);clearInterval(pingTimer);if(liveSocket===sock){liveSocket=null;liveReady=false;for(let q of livePending.values()){clearTimeout(q.timer);q.reject(Error('Connection interrupted'))}livePending.clear()}resolve(established)};
+  try{sock=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws');liveSocket=sock}catch{cleanup();return}
+  timeout=setTimeout(()=>{try{sock.close()}catch{}cleanup()},10000);
+  sock.onopen=()=>{if(session!==current){sock.close();return}sock.send(JSON.stringify({type:'auth',code:current.code,token:current.token}));pingTimer=setInterval(()=>{if(sock.readyState===1&&session===current)sock.send(JSON.stringify({type:'ping',stamp:performance.now()}))},2000)};
+  sock.onmessage=e=>{if(session!==current){sock.close();return}try{let m=JSON.parse(e.data);if(m.type==='state'){clearTimeout(timeout);if(!liveReady){liveReady=true;established=true;sock.send(JSON.stringify({type:'ping',stamp:performance.now()}))}receiveState(m.state,livePing,true)}else if(m.type==='pong'){livePing=performance.now()-Number(m.stamp||0)}else if(m.type==='ack'){let q=livePending.get(m.rid);if(q){clearTimeout(q.timer);livePending.delete(m.rid);m.error?q.reject(Error(m.error)):q.resolve(m.result||{ok:true})}}else if(m.type==='error'){sock.close()}}catch(err){console.error(err)}};
+  sock.onerror=()=>{try{sock.close()}catch{}cleanup()};sock.onclose=cleanup
+ })
+}
 async function enter(op){if(session)return;
  // On touch devices, the Join/Create tap is the gesture that allows native fullscreen.
  if(mobile&&!document.fullscreenElement&&document.documentElement.requestFullscreen){
   document.documentElement.requestFullscreen().then(async()=>{try{await screen.orientation?.lock?.('landscape')}catch{}requestAnimationFrame(fitCanvas)}).catch(()=>{});
  }
- try{notice('');session=await req({op,name:$('name').value,avatar,layout:selectedLayout,password:$('room-password').value,code:$('code').value.trim().toUpperCase()});store.set('partygrid-name',$('name').value);saveSession();poll()}catch(e){notice(e.message)}}
+ try{notice('');session=await req({op,name:$('name').value,avatar,layout:selectedLayout,password:$('room-password').value,code:$('code').value.trim().toUpperCase()});store.set('partygrid-name',$('name').value);saveSession();streamRetry=0;poll()}catch(e){notice(e.message)}}
 $('create').onclick=()=>enter('create');$('directShared').onclick=()=>{layout('shared');enter('create')};$('join').onclick=()=>enter('join');$('spectate').onclick=()=>enter('spectate');
 $('homebrand').onclick=e=>{e.preventDefault();if(!session)window.scrollTo({top:0,behavior:'smooth'})};
 function saveSession(){try{sessionStorage.setItem('pg-session',JSON.stringify(session));sessionStorage.setItem('pg-seq',String(inputSequence))}catch{}}
 function send(a){if(session)req(a).catch(e=>notice(e.message))}
 function view(v){for(const id of ['home','lobby','game'])$(id).hidden=id!==v;document.body.classList.toggle('playing',v==='game');if(v!=='game')document.body.classList.remove('controller-mode','display-mode','precision-mode','private-controls');else requestAnimationFrame(fitCanvas)}
-async function leave(){if(session)try{await req({op:'leave'})}catch{}session=null;saveSession();S=null;polling=false;prevPhase='';inputQueue=null;drawPending=[];cursorDirty=false;lastInput='';keys.clear();direction.clear();joystick={x:0,y:0};view('home');notice('');$('connection').textContent='LAN / PRIVATE ROOMS'}
+async function leave(){if(session)try{await req({op:'leave'})}catch{}session=null;saveSession();if(liveSocket)try{liveSocket.close()}catch{}S=null;polling=false;prevPhase='';inputQueue=null;drawPending=[];cursorDirty=false;lastInput='';keys.clear();direction.clear();joystick={x:0,y:0};view('home');notice('');$('connection').textContent='LAN / PRIVATE ROOMS'}
 async function fullscreen(){try{if(document.fullscreenElement){await document.exitFullscreen?.()}else if(document.documentElement.requestFullscreen){await document.documentElement.requestFullscreen();if(mobile)try{await screen.orientation?.lock?.('landscape')}catch{}}else notice('Rotate your phone to landscape; it will fill the available screen.')}catch{notice('Fullscreen blocked by browser. Rotate your phone to landscape.')}requestAnimationFrame(fitCanvas)}
 $('fullscreen').onclick=fullscreen;$('readyfullscreen').onclick=fullscreen;
 $('leave').onclick=leave;$('quit').onclick=leave;$('back').onclick=()=>{showPicker=false;send({op:'lobby'})};$('restart').onclick=()=>send({op:'restart'});$('another').onclick=()=>{showPicker=true;send({op:'lobby'})};$('next').onclick=()=>send({op:'next'});
@@ -85,12 +105,15 @@ function renderCatalog(where){
 fetch('/api/catalog').then(r=>r.json()).then(c=>{catalog=c;putText('game-count',Object.keys(c).length);putText('games-heading-count',Object.keys(c).length);if(!qrJoin)renderCatalog('home')}).catch(()=>notice('Could not load game library. Start the server and refresh.'));
 async function poll(){if(polling||!session)return;polling=true;const current=session;try{
  while(session===current){
+  const useStream=typeof WebSocket!=='undefined'&&(location.protocol==='https:'||params.get('online')==='1');
+  if(useStream&&performance.now()>=streamRetry){const established=await stream(current);streamRetry=established?performance.now()+3500:Number.POSITIVE_INFINITY;if(session!==current)break}
   try{const ping=performance.now();let r=await fetch('/api/state?code='+encodeURIComponent(current.code),{cache:'no-store',headers:{'X-Party-Token':current.token}});let data=await r.json();
    if(session!==current)break;
    if(!r.ok){if(r.status===404){await leave();notice('Room expired. Join again.');break}throw Error(data.error||'Server error')}
-   S=data;catalog=data.catalog||catalog;$('connection').textContent='● '+Math.round(performance.now()-ping)+'ms';render();rememberReplay(data);if(window.V7UI)V7UI.update(S)
+   receiveState(data,performance.now()-ping)
   }catch(e){$('connection').textContent='RECONNECTING';notice('Connection or app interrupted; retrying…');console.error(e)}
-  await new Promise(ok=>setTimeout(ok,S?.controller?110:location.protocol==='https:'?100:72));
+  let delay=location.protocol==='https:'?(S?.phase==='playing'?S?.controller?190:130:350):(S?.controller?110:72);
+  await new Promise(ok=>setTimeout(ok,delay));
  }
 }finally{polling=false}}
 function badge(p,score=false){return '<span class="player" style="--player-color:'+p.color+'"><span class="badge-avatar">'+avatarMarkup(p.avatar)+'</span><span>'+esc(p.name)+(p.id===S.you?' (you)':'')+(S.format==='teams'?' · '+(p.team===0?'Electric':'Sunset'):'')+(score?' · '+p.score:'')+(p.alive===false&&S.phase!=='lobby'?' · OUT':'')+'</span></span>'}
@@ -236,7 +259,7 @@ async function flushInput(){if(inputBusy||!inputQueue||!session)return;inputBusy
 function input(){if(!S||S.display||S.phase!=='playing'||!['move','moveAction'].includes(catalog[S.mode]?.[5]))return;
  let gp=navigator.getGamepads?.()?.[0],has=(...list)=>list.some(k=>keys.has(k)||direction.has(k)),dx=+has('d','ArrowRight','right')- +has('a','ArrowLeft','left')+joystick.x+(Math.abs(gp?.axes?.[0]||0)>.15?gp.axes[0]:0),dy=+has('s','ArrowDown','down')- +has('w','ArrowUp','up')+joystick.y+(Math.abs(gp?.axes?.[1]||0)>.15?gp.axes[1]:0);dx=Math.max(-1,Math.min(1,dx));dy=Math.max(-1,Math.min(1,dy));
  const k=dx.toFixed(2)+':'+dy.toFixed(2);
- if(k!==lastInput||dx||dy){lastInput=k;inputQueue={op:'input',dx,dy,seq:++inputSequence};flushInput()}
+ const t=performance.now(),period=location.protocol==='https:'?180:liveReady?140:90;if(k!==lastInput||((dx||dy)&&t-lastInputSend>=period)){lastInput=k;lastInputSend=t;inputQueue={op:'input',dx,dy,seq:++inputSequence};flushInput()}
 }
 let gpAction=false,gpJump=false;setInterval(()=>{input();const g=navigator.getGamepads?.()?.[0];if(!g||!S||S.display||S.phase!=='playing')return;let a=!!g.buttons?.[1]?.pressed,j=!!g.buttons?.[0]?.pressed;if(a&&!gpAction)send({op:'action',kind:platformMode()?'dash':'action'});if(j&&!gpJump)send({op:'action',kind:platformMode()?'jump':'action'});gpAction=a;gpJump=j},55);
 window.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||!S||S.display||S.phase!=='playing')return;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();keys.add(e.key.length===1?e.key.toLowerCase():e.key);if(e.key===' '&&!e.repeat&&catalog[S.mode]?.[5]==='moveAction')send({op:'action',kind:(S.mode==='tag'||(S.mode==='party'&&S.data.stage===0))?'jump':'action'});if(e.key==='Shift'&&!e.repeat&&(S.mode==='tag'||(S.mode==='party'&&S.data.stage===0)))send({op:'action',kind:'dash'})});

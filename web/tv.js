@@ -21,7 +21,7 @@ function create(){
  if(session||loading)return;loading=true;error('');$('create').disabled=true;text('setupstatus','Creating your private TV room…');
  post({op:'create',name:'TV Host',layout:'shared',avatar:'robot',password:$('tv-password').value},function(err,data){
   loading=false;$('create').disabled=false;if(err){text('setupstatus','Could not create room. Try again.');return}
-  session=data;closed=false;lastLobby='';show('setup',false);show('lobby',true);text('room',data.code);
+  session=data;closed=false;lastLobby='';tvRetryAt=0;show('setup',false);show('lobby',true);text('room',data.code);
   var url=base+'/?room='+data.code+'&controller=1';$('qr').src='/api/qr?url='+encodeURIComponent(url);text('invite',url);text('connection','TV connected');poll();
  })
 }
@@ -59,8 +59,19 @@ function render(){
  show('results',S.phase==='results');if(S.phase==='results'){text('resultname',S.message||'Round complete');var names=[];for(i=0;i<S.players.length;i++)if((S.mvp||[]).indexOf(S.players[i].id)>=0)names.push(S.players[i].name);text('tv-mvp',names.length?'MVP: '+names.join(' / '):'');show('next',!!S.tournament&&!S.tournament.winner);text('restart',S.tournament?'RESTART TOURNAMENT':'RESTART')}
  fit()
 }
+var tvSocket=null,tvStreamTried=false,tvRetryAt=0;
+function tvStream(){
+ var sock,finished=false,established=false,timer=null,pingTimer=null;
+ function fallback(){if(finished)return;finished=true;clearTimeout(timer);clearInterval(pingTimer);if(tvSocket===sock)tvSocket=null;tvRetryAt=established?Date.now()+3500:Number.POSITIVE_INFINITY;if(session&&!closed)window.setTimeout(poll,200)}
+ try{sock=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws');tvSocket=sock}catch(e){fallback();return}
+ timer=window.setTimeout(function(){try{sock.close()}catch(e){}fallback()},10000);
+ sock.onopen=function(){sock.send(JSON.stringify({type:'auth',code:session.code,token:session.token,view:'tv'}));pingTimer=window.setInterval(function(){if(sock.readyState===1)sock.send(JSON.stringify({type:'ping',stamp:Date.now()}))},2000)};
+ sock.onmessage=function(e){if(!session||closed){sock.close();return}try{var m=JSON.parse(e.data);if(m.type==='state'){established=true;clearTimeout(timer);S=m.state;if(S.catalog)catalog=S.catalog;error('');render()}else if(m.type==='pong'){lastPoll=Date.now()-Number(m.stamp||0)}else if(m.type==='error')sock.close()}catch(e){error('Stream interrupted')}};
+ sock.onerror=function(){try{sock.close()}catch(e){}fallback()};sock.onclose=fallback
+}
 function poll(){
  if(!session||closed)return;
+ if(window.WebSocket&&location.protocol==='https:'&&Date.now()>=tvRetryAt){tvStream();return}
  var began=Date.now();request('GET','/api/state?view=tv&code='+encodeURIComponent(session.code),null,function(err,data){
   if(!session||closed)return;if(err){error(err);window.setTimeout(poll,800);return}
   error('');S=data;if(data.catalog)catalog=data.catalog;render();lastPoll=Date.now()-began;window.setTimeout(poll,S.phase==='playing'?(('cards bingo ludo chess'.indexOf(S.mode)>=0)?Math.max(90,180-lastPoll):Math.max(45,100-lastPoll)):250)
@@ -68,7 +79,7 @@ function poll(){
 }
 $('tv-random').onclick=function(){post({op:'start',mode:'random'})};$('tv-bot').onclick=function(){post({op:'add_bot'})};$('create').onclick=create;$('start').onclick=function(){var mode=$('games').value;post({op:'room_settings',game:mode,settings:{map:$('tv-map').value,powerups:!!$('tv-power').checked}},function(err){if(!err)post({op:'start',mode:mode})})};$('games').onchange=updateDesc;$('format').onchange=configure;$('rounds').onchange=configure;
 $('back').onclick=function(){post({op:'lobby'})};$('another').onclick=function(){post({op:'lobby'},function(){window.setTimeout(function(){$('games').focus()},250)})};$('restart').onclick=function(){post({op:'restart'})};$('next').onclick=function(){post({op:'next'})};
-$('leave').onclick=function(){post({op:'leave'});closed=true;session=null;S=null;show('lobby',false);show('game',false);show('setup',true);text('setupstatus','Start a new room.');lastLobby=''};
+$('leave').onclick=function(){post({op:'leave'});closed=true;if(tvSocket)try{tvSocket.close()}catch(e){}session=null;S=null;show('lobby',false);show('game',false);show('setup',true);text('setupstatus','Start a new room.');lastLobby=''};
 $('full').onclick=function(){var e=document.documentElement,f=e.requestFullscreen||e.webkitRequestFullscreen||e.mozRequestFullScreen||e.msRequestFullscreen;if(f){try{f.call(e)}catch(err){error('Use the TV browser fullscreen option')}}else error('Use the TV browser fullscreen option')};
 window.onresize=fit;document.onkeydown=function(e){e=e||window.event;var k=e.keyCode,active=document.activeElement;if((k!==37&&k!==38&&k!==39&&k!==40)||!active||active.tagName==='SELECT'||active.tagName==='INPUT')return;var elements=document.getElementsByTagName('button'),list=[],i,at=-1;for(i=0;i<elements.length;i++){if(!elements[i].disabled&&elements[i].offsetWidth>0&&elements[i].offsetHeight>0){if(elements[i]===active)at=list.length;list.push(elements[i])}}if(list.length){list[(at+(k===37||k===38?-1:1)+list.length)%list.length].focus();if(e.preventDefault)e.preventDefault();return false}};
 if(!ctx){error('This TV browser has no Canvas support. Connect laptop to TV over HDMI instead.');$('create').disabled=true;return}
