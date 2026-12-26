@@ -2,3 +2,5 @@
 @media(max-height:620px){body{padding:6px 14px}#tvheader{height:40px}#tvheader strong{font-size:24px}#tvmain{margin:5px auto}#setup{padding:20px}#gametop{padding:2px;font-size:18px}#scores{padding:2px}}
 #tvheader label{margin-left:10px}#tvheader select{min-height:32px;font-size:13px;padding:3px 5px}#tv-fps{font-size:13px;color:#b7efda;margin-left:8px}
 #tv-password{background:#17263a;color:white;border:2px solid #6b86a9;border-radius:7px;font:inherit;padding:8px}#tv-mvp{color:#f7dc8f;font-size:17px;margin:6px}
+
+#tv-sfx{margin-left:8px;font-size:13px;min-height:30px;padding:4px 8px}#roster button{font-size:11px;min-height:22px;padding:3px 5px;margin-left:5px}#tv-cheer{color:#f6e9b4;font-size:14px;text-align:center}

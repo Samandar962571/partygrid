@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id),cv=$('board'),ctx=cv.getContext('2d'),W=960,H=540;
 const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+const deviceProfileId=store.get('pg-device-id')||(globalThis.crypto?.randomUUID?.()||'pg-'+Date.now()+'-'+Math.random().toString(36).slice(2));store.set('pg-device-id',deviceProfileId);
 const avatars={robot:'🤖',cat:'🐱',frog:'🐸',fox:'🦊',panda:'🐼',alien:'👽',ninja:'🥷',ghost:'👻',bear:'🐻',dog:'🐶',owl:'🦉',rabbit:'🐰',unicorn:'🦄',octopus:'🐙',tiger:'🐯',penguin:'🐧',star:'🌟',crown:'👑',dragon:'🐉',wizard:'🧙'};
 const categories={tag:'quick',color:'quick',kitchen:'quick',golf:'sports',party:'quick',mystery:'table',draw:'table',gravity:'quick',race:'sports',turbo:'sports',soccer:'sports',pool:'sports',chess:'table',hockey:'sports',clash:'quick',trails:'quick',gems:'quick'};
 const icons={tag:'💣',color:'🎨',kitchen:'🥪',golf:'⛳',party:'🏁',mystery:'🔎',draw:'✏️',gravity:'🌀',race:'🏎️',turbo:'🚘',soccer:'⚽',pool:'🎱',chess:'♟️',hockey:'🏒',clash:'🥊',trails:'⚡',gems:'💎'};
@@ -66,7 +67,7 @@ let entering=false;async function enter(op){if(session||entering)return;entering
  if(mobile&&!document.fullscreenElement&&document.documentElement.requestFullscreen){
   document.documentElement.requestFullscreen().then(async()=>{try{await screen.orientation?.lock?.('landscape')}catch{}requestAnimationFrame(fitCanvas)}).catch(()=>{});
  }
- try{notice('');const a={op,name:$('name').value,avatar,layout:selectedLayout,password:$('room-password').value,code:$('code').value.trim().toUpperCase()};
+ try{notice('');const a={op,name:$('name').value,avatar,profile_id:deviceProfileId,layout:selectedLayout,password:$('room-password').value,code:$('code').value.trim().toUpperCase()};
   if(!a.name.trim())throw Error('Enter your nickname');
   const local=window.PartyLocal?.selected;
   if(local){session=await (op==='create'?window.PartyLocal.host(a):window.PartyLocal.join(a))}
@@ -75,7 +76,20 @@ let entering=false;async function enter(op){if(session||entering)return;entering
  }catch(e){notice(e.message)}finally{entering=false;for(const id of ['create','join','directShared','spectate'])$(id).disabled=false}}
 $('create').onclick=()=>enter('create');$('directShared').onclick=()=>{layout('shared');enter('create')};$('join').onclick=()=>enter('join');$('spectate').onclick=()=>enter('spectate');
 $('homebrand').onclick=e=>{e.preventDefault();if(!session)window.scrollTo({top:0,behavior:'smooth'})};
-function saveSession(){try{sessionStorage.setItem('pg-session',JSON.stringify(session));sessionStorage.setItem('pg-seq',String(inputSequence))}catch{}}
+function saveSession(){try{sessionStorage.setItem('pg-session',JSON.stringify(session));sessionStorage.setItem('pg-seq',String(inputSequence))}catch{}
+ if(session&&!session.localHost)store.set('pg-resume',JSON.stringify({session,seq:inputSequence,until:Date.now()+180000,origin:location.origin}));
+ else store.set('pg-resume','');
+}
+function resumeTicket(){try{const v=JSON.parse(store.get('pg-resume')||'null');if(v&&v.until>Date.now()&&v.origin===location.origin&&v.session)return v;store.set('pg-resume','')}catch{}return null}
+async function restoreSession(saved,seq){
+ if(!saved||session)return;inputSequence=Number(seq||0)+10000;
+ if(saved.local){
+  window.PartyLocal?.setSelected(true);
+  if(saved.localHost){session=null;saveSession();notice('The browser host was reloaded. Create a new Local room.');return}
+  if(!window.PartyLocal){notice('Local Play needs a modern browser');return}
+  entering=true;try{session=await window.PartyLocal.join({op:'resume',code:saved.code,token:saved.token,id:saved.id});saveSession();poll()}catch(e){session=null;saveSession();notice(e.message)}finally{entering=false}
+ }else if(params.get('local')!=='1'){session=saved;poll()}
+}
 function send(a){if(session)req(a).catch(e=>notice(e.message))}
 function view(v){for(const id of ['home','lobby','game'])$(id).hidden=id!==v;document.body.classList.toggle('playing',v==='game');if(v!=='game')document.body.classList.remove('controller-mode','display-mode','precision-mode','private-controls');else requestAnimationFrame(fitCanvas)}
 async function leave(){if(session)try{await req({op:'leave'})}catch{}const wasLocal=session?.local;session=null;saveSession();if(wasLocal)window.PartyLocal?.close();if(liveSocket)try{liveSocket.close()}catch{}S=null;polling=false;prevPhase='';inputQueue=null;drawPending=[];cursorDirty=false;lastInput='';keys.clear();direction.clear();joystick={x:0,y:0};view('home');notice('');$('connection').textContent='LAN / PRIVATE ROOMS'}
@@ -103,7 +117,7 @@ function renderCatalog(where){
   const n=lobby?S.players.length:0,allowed=lobby?compatible(id):true;
   const disabled=lobby&&(!host||!allowed);
   const why=lobby&&!allowed?(S.format==='teams'&&!m[6]?'Not for team mode':n<m[2]?'Need '+m[2]+' players':n>m[3]?'Max '+m[3]+' players':'Use an even player count'):'';
-  return '<article class="gamecard card-'+id+'"><img class="card-image" src="/thumb-'+id+'.png" alt="" loading="lazy" onerror="this.hidden=true"><div class="card-text"><div class="card-meta"><span>'+(icons[id]||'🎮')+' '+(categories[id]==='sports'?'SPORTS':categories[id]==='table'?'TABLETOP':'PARTY')+'</span><span>'+m[2]+(m[3]===m[2]?'':'–'+m[3])+' players · '+Math.ceil(m[1]/60)+' min</span></div><h3>'+esc(m[0])+'</h3><p>'+esc(m[4])+'</p><button class="'+(lobby?'play-card':'learn-card')+'" data-mode="'+id+'" '+(disabled?'disabled':'')+'>'+(lobby?(why||(!host?'Host selects':'Play')):'Choose room')+'</button><button data-tutorial="'+id+'">How to play</button><button class="favorite" data-fav="'+id+'">'+(fav.includes(id)?'★':'☆')+'</button>'+(lobby?'<button data-vote="'+id+'">Vote</button>':'')+'</div></article>'
+  return '<article class="gamecard card-'+id+'"><div class="card-image thumb-sprite" data-thumb="'+id+'" aria-hidden="true"></div><div class="card-text"><div class="card-meta"><span>'+(icons[id]||'🎮')+' '+(categories[id]==='sports'?'SPORTS':categories[id]==='table'?'TABLETOP':'PARTY')+'</span><span>'+m[2]+(m[3]===m[2]?'':'–'+m[3])+' players · '+Math.ceil(m[1]/60)+' min</span></div><h3>'+esc(m[0])+'</h3><p>'+esc(m[4])+'</p><button class="'+(lobby?'play-card':'learn-card')+'" data-mode="'+id+'" '+(disabled?'disabled':'')+'>'+(lobby?(why||(!host?'Host selects':'Play')):'Choose room')+'</button><button data-tutorial="'+id+'">How to play</button><button class="favorite" data-fav="'+id+'">'+(fav.includes(id)?'★':'☆')+'</button>'+(lobby?'<button data-vote="'+id+'">Vote</button>':'')+'</div></article>'
  }).join('');
  el.querySelectorAll('[data-tutorial]').forEach(b=>b.onclick=()=>window.V7UI?.tutorial(b.dataset.tutorial));
  el.querySelectorAll('[data-fav]').forEach(b=>b.onclick=()=>{const ids=JSON.parse(store.get('pg-favorites')||'[]');store.set('pg-favorites',JSON.stringify(ids.includes(b.dataset.fav)?ids.filter(x=>x!==b.dataset.fav):[...ids,b.dataset.fav]));renderCatalog(where)});el.querySelectorAll('[data-vote]').forEach(b=>b.onclick=()=>send({op:'vote_game',mode:b.dataset.vote}));
@@ -125,7 +139,7 @@ async function poll(){if(polling||!session)return;polling=true;const current=ses
  }
 }finally{polling=false}}
 function badge(p,score=false){return '<span class="player" style="--player-color:'+p.color+'"><span class="badge-avatar">'+avatarMarkup(p.avatar)+'</span><span>'+esc(p.name)+(p.id===S.you?' (you)':'')+(S.format==='teams'?' · '+(p.team===0?'Electric':'Sunset'):'')+(score?' · '+p.score:'')+(p.alive===false&&S.phase!=='lobby'?' · OUT':'')+'</span></span>'}
-function extension(m){if(['cards','bingo','ludo'].includes(m))return window.V8Table;if(m==='stack')return window.V8Stack;if(m==='bump')return window.V8Bump;if(['prop','freeze','delivery','musical','memory'].includes(m))return window.V7Party;if(['trivia','mines','relay','pulse'].includes(m))return window.V7Table;if(m==='volley')return window.V7Sports;if(['race','turbo','soccer'].includes(m))return globalThis.ExtraDrive;if(['pool','chess','hockey'].includes(m))return globalThis.ExtraTable;if(['clash','trails','gems'].includes(m))return globalThis.ExtraParty;return null}
+function extension(m){if(window.PartyGridRenderers?.[m])return window.PartyGridRenderers[m];if(['cards','bingo','ludo'].includes(m))return window.V8Table;if(m==='stack')return window.V8Stack;if(m==='bump')return window.V8Bump;if(['prop','freeze','delivery','musical','memory'].includes(m))return window.V7Party;if(['trivia','mines','relay','pulse'].includes(m))return window.V7Table;if(m==='volley')return window.V7Sports;if(['race','turbo','soccer'].includes(m))return globalThis.ExtraDrive;if(['pool','chess','hockey'].includes(m))return globalThis.ExtraTable;if(['clash','trails','gems'].includes(m))return globalThis.ExtraParty;return null}
 function render(){
  if(!S)return;
  const host=S.host===S.you,m=S.mode,controller=S.layout==='shared'&&!S.display;
@@ -180,7 +194,7 @@ function render(){
   else if(['draw','relay'].includes(m))hint=S.phase==='results'?'Word: '+d.word:S.display?'Watch the artist; guess using your phone.':d.drawer===S.you?'Draw: '+d.word:'Guess the mystery word!';
   if(controller&&m==='chess')hint=hint.replace('Select piece, then marked square.','Move TV cursor, press Select twice.');
   if(controller&&m==='pool')hint=hint.replace('Tap an aim point (farther = stronger), then pocket your group.','Move TV cursor, then press Shoot.');
-  if(m==='tag'&&d.map_title)hint=d.map_title+' · '+hint;
+  if(m==='tag'&&d.map_title)hint=d.map_title+' · '+hint;if(m==='mystery'&&d.case_title)hint=d.case_title+' · '+hint;if(d.pack_name&&['trivia','draw','relay'].includes(m))hint=d.pack_name+' · '+hint;if(d.afk_remaining!=null)hint+=' · AFK '+Math.ceil(d.afk_remaining)+'s';
   putText('gamehint',S.phase==='results'?S.message:hint||meta?.[4]||'');
   controls(m,d,me);$('guesslog').hidden=controller||!['draw','relay'].includes(m);if(['draw','relay'].includes(m)&&!controller)putHTML('guesslog',(d.guesses||[]).slice(-6).map(g=>'<span><b>'+esc(g.name)+':</b> '+esc(g.text)+'</span>').join(''));
   $('postgame').hidden=S.phase!=='results'||controller||!!replayStart;
@@ -319,14 +333,9 @@ async function flushDraw(){
  drawBusy=false;
 }
 
-try{const saved=JSON.parse(sessionStorage.getItem('pg-session')||'null');if(saved&&(!params.get('room')||params.get('room')===saved.code)){
- inputSequence=Number(sessionStorage.getItem('pg-seq')||0)+10000;
- if(saved.local){
-  window.PartyLocal?.setSelected(true);
-  if(saved.localHost){session=null;saveSession();notice('The browser host was reloaded. Create a new Local room.')}
-  else if(window.PartyLocal){entering=true;window.PartyLocal.join({op:'resume',code:saved.code,token:saved.token,id:saved.id}).then(s=>{session=s;saveSession();poll()}).catch(e=>{session=null;saveSession();notice(e.message)}).finally(()=>{entering=false})}
- }else if(params.get('local')!=='1'){session=saved;poll()}
-}}catch{}
+try{const saved=JSON.parse(sessionStorage.getItem('pg-session')||'null');if(saved&&(!params.get('room')||params.get('room')===saved.code)){restoreSession(saved,sessionStorage.getItem('pg-seq'))}
+ else {const ticket=resumeTicket();if(ticket&&!params.get('room')){$('resume-last').hidden=false;$('resume-last').onclick=()=>{const v=resumeTicket();if(v){$('resume-last').hidden=true;restoreSession(v.session,v.seq)}else notice('Last room expired')}}}
+}catch{}
 setInterval(()=>{if(session)saveSession()},2000);
 if(!window.PartyLocal&&$('network-modes'))$('network-modes').hidden=true;
 window.PARTYGRID_READY=true;

@@ -1,9 +1,19 @@
+# Build immutable browser assets using the same pure Python source as the server.
+FROM python:3.12-slim AS build
+WORKDIR /app
+RUN pip install --no-cache-dir "Pillow>=10,<13"
+COPY src ./src
+COPY web ./web
+COPY scripts ./scripts
+COPY build_browser_engine.py ./
+RUN python build_browser_engine.py && python scripts/build_assets.py
+
 FROM python:3.12-slim
 WORKDIR /app
-RUN pip install --no-cache-dir "aiohttp>=3.10,<4"
-COPY build_browser_engine.py browser_bridge.py online_server.py server.py platformer.py qrencoder.py extra_drive.py extra_party.py extra_table.py v7_room.py v7_party.py v7_table.py v7_sports.py v8_table.py v8_stack.py v8_bump.py ./
-COPY web ./web
-RUN python build_browser_engine.py
-ENV PORT=8765
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY src ./src
+COPY --from=build /app/web ./web
+ENV PYTHONPATH=/app/src PARTYGRID_WEB_ROOT=/app/web PORT=8765
 EXPOSE 8765
-CMD ["python","online_server.py"]
+CMD ["python","-m","partygrid.online_server"]

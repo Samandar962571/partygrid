@@ -1,0 +1,6 @@
+# Host PartyGrid online
+For Render, create a Docker Web Service connected to your GitHub repository. Use main branch, root directory blank, region nearest your players (for India, Singapore if available), Free instance if desired, Dockerfile path ./Dockerfile, health /health, no custom start command. No payment is required for the Free plan. Review Render billing/usage and avoid paid add-ons unless intended.
+
+The Dockerfile builds the pure browser-engine archive and client bundles before running the online server. Check deployed /health for version 10.0.0 and websocket/webrtc-browser transport. Automatic deploy on commit keeps the same service URL. Free services idle after inactivity, and restart/state recovery requires available persistent storage. Gameplay on browser-only Local Play uses direct WebRTC, not the Render game simulation, once peers have connected.
+
+Optional durable room metadata: on a host with an actual persistent volume, set PARTYGRID_DB_PATH to a private writable path outside web/. No persistent disk is provisioned by this project. Render's Free plan uses ephemeral storage and one instance; see https://render.com/docs/free. Do not expose this hobby prototype to untrusted public matchmaking traffic.

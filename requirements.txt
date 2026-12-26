@@ -1,0 +1,2 @@
+# Only needed for the persistent WebSocket/online transport.
+aiohttp>=3.10,<4

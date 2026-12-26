@@ -1,0 +1,18 @@
+{
+  "name": "partygrid-dev",
+  "version": "10.0.0",
+  "private": true,
+  "description": "Development-only tests for PartyGrid's modern and legacy TV Canvas clients",
+  "scripts": {
+    "check:js": "node tests/checks/check_js.js",
+    "test:canvas": "python tests/run_checks.py --canvas",
+    "test": "npm run check:js && npm run test:canvas"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "0.1.100",
+    "acorn": "8.15.0"
+  }
+}
