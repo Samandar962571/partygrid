@@ -1,0 +1,114 @@
+/* PartyGrid original tabletop/trivia games. ES5 canvas renderer for old TV hosts. */
+(function(root){
+'use strict';
+var W=960,H=540,TAU=Math.PI*2;
+function fill(c,x,y,w,h,col){c.fillStyle=col;c.fillRect(x,y,w,h)}
+function rr(c,x,y,w,h,r,col,stroke,lw){
+ r=Math.min(Math.max(0,r||0),w/2,h/2);c.beginPath();c.moveTo(x+r,y);c.lineTo(x+w-r,y);c.quadraticCurveTo(x+w,y,x+w,y+r);c.lineTo(x+w,y+h-r);c.quadraticCurveTo(x+w,y+h,x+w-r,y+h);c.lineTo(x+r,y+h);c.quadraticCurveTo(x,y+h,x,y+h-r);c.lineTo(x,y+r);c.quadraticCurveTo(x,y,x+r,y);c.closePath();if(col){c.fillStyle=col;c.fill()}if(stroke){c.strokeStyle=stroke;c.lineWidth=lw||1;c.stroke()}
+}
+function circle(c,x,y,r,col,stroke,lw){c.beginPath();c.arc(x,y,Math.max(.1,r),0,TAU);if(col){c.fillStyle=col;c.fill()}if(stroke){c.strokeStyle=stroke;c.lineWidth=lw||1;c.stroke()}}
+function line(c,x,y,u,v,col,w){c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.lineWidth=w||1;c.strokeStyle=col;c.lineCap='round';c.stroke()}
+function text(c,s,x,y,sz,col,align,weight){c.fillStyle=col||'#fff';c.font=(weight||700)+' '+Math.round(sz||16)+'px Arial,sans-serif';c.textAlign=align||'center';c.textBaseline='middle';c.fillText(String(s),x,y)}
+function wrap(c,s,x,y,width,sz,col,lineHeight,weight){var words=String(s||'').split(/\s+/),ls=[],cur='',i,test;c.font=(weight||700)+' '+sz+'px Arial,sans-serif';for(i=0;i<words.length;i++){test=cur?cur+' '+words[i]:words[i];if(c.measureText(test).width>width&&cur){ls.push(cur);cur=words[i]}else cur=test}if(cur)ls.push(cur);for(i=0;i<ls.length;i++)text(c,ls[i],x,y+(i-(ls.length-1)/2)*lineHeight,sz,col,'center',weight);return ls.length}
+function grad(c,x,y,u,v,a,b){var g=c.createLinearGradient(x,y,u,v);g.addColorStop(0,a);g.addColorStop(1,b);return g}
+function bg(c,a,b){fill(c,0,0,W,H,grad(c,0,0,960,540,a,b));for(var i=0;i<20;i++){var x=(i*149+9)%W,y=(i*113+17)%H;circle(c,x,y,2+(i%3),'#cedde526')}}
+function find(S,id){var ps=S.players||[];for(var i=0;i<ps.length;i++)if(ps[i].id===id)return ps[i];return null}
+function name(S,id){var p=find(S,id);return p?p.name:'Player'}
+function color(S,id){var p=find(S,id);return p?p.color||'#9bd6e7':'#9bd6e7'}
+function title(c,name,sub){text(c,name,480,31,26,'#f6f8fd');text(c,sub,480,62,14,'#c6d8ef','center',500)}
+function scoreStrip(c,S,y){
+ var ps=(S.players||[]).slice();ps.sort(function(a,b){return b.score-a.score});var n=ps.length;if(!n)return;var cell=Math.min(146,868/n),x=(W-cell*n)/2;
+ for(var i=0;i<n;i++){var p=ps[i];rr(c,x+i*cell+3,y,cell-6,34,9,'#0a1529b5',p.color||'#68758c',1.1);circle(c,x+i*cell+13,y+17,3.8,p.color||'#e7efff');text(c,p.name.length>9?p.name.slice(0,8)+'…':p.name,x+i*cell+21,y+11,11,'#eef5ff','left');text(c,p.score+' pts',x+(i+1)*cell-9,y+24,11,p.color||'#cce5ff','right')}
+}
+function timer(c,seconds,total,x,y,w){rr(c,x,y,w,8,4,'#192339','#9fbed73b');if(seconds>0)rr(c,x+2,y+2,Math.max(2,Math.min(w-4,(w-4)*seconds/total)),4,2,seconds<2?'#f28e8a':'#75e3dc')}
+function trivia(c,S){
+ var d=S.data||{},opts=d.options||[],reveal=d.stage==='reveal'||S.phase==='results',answers=d.answered||{},cols=['#64cee6','#e9b96c','#b594ed','#83dfab'];
+ bg(c,'#1c3657','#38284d');title(c,'TRIVIA SHOWDOWN','QUESTION '+(d.trivia_round||1)+' / '+(d.trivia_total||8)+'  ·  '+(reveal?'ANSWER REVEAL':(d.answered_count||0)+' / '+(S.players||[]).length+' ANSWERED'));
+ rr(c,55,84,850,130,22,'#18263f','#8caed8',1.5);
+ wrap(c,d.question||'Loading question…',480,146,775,30,'#f8f4e2',34);
+ timer(c,d.turn_remaining||0,reveal?2.4:9,160,218,640);
+ var cards=[[55,238],[490,238],[55,339],[490,339]],chars='ABCD';
+ for(var i=0;i<4;i++){
+  var x=cards[i][0],y=cards[i][1],correct=reveal&&i===d.correct;
+  var col=correct?'#297959':reveal?'#263047':'#293e60',edge=correct?'#aeffbf':cols[i];
+  rr(c,x+3,y+4,415,88,16,'#11192b');rr(c,x,y,415,88,16,col,edge,2);
+  circle(c,x+39,y+44,23,edge);text(c,chars.charAt(i),x+39,y+44,20,'#17243a');
+  wrap(c,opts[i]||'',x+236,y+44,302,22,reveal&&!correct?'#a8b5c8':'#fff9ec',24);
+  if(correct)text(c,'✓',x+391,y+16,16,'#b2f9c4');
+ }
+ if(reveal&&d.explanation)wrap(c,d.explanation,480,454,840,15,'#d6ebbb',18,500);
+ else text(c,d.answer_locked?'ANSWER LOCKED · WAIT FOR REVEAL':'Tap one answer · Correct + speed bonuses',480,455,16,d.answer_locked?'#c1f4ad':'#bdd8ed');
+ scoreStrip(c,S,490);
+}
+var MX=72,MY=92,MC=12,MR=8,SZ=48,FLAGX=684,FLAGY=376;
+var numberColors=['#dce8df','#2478bd','#3b9e6a','#db5f6d','#8658ba','#ce8654','#3b9cb2','#737b93','#38465c'];
+function flag(c,x,y,col){line(c,x-6,y-13,x-6,y+14,'#233149',3);c.beginPath();c.moveTo(x-5,y-12);c.lineTo(x+15,y-6);c.lineTo(x-5,y);c.closePath();c.fillStyle=col;c.fill();line(c,x-14,y+14,x+3,y+14,'#233149',3)}
+function mineIcon(c,x,y){circle(c,x,y,12,'#253649','#14243a',1.5);for(var i=0;i<8;i++){var a=i*Math.PI/4;line(c,x+Math.cos(a)*11,y+Math.sin(a)*11,x+Math.cos(a)*17,y+Math.sin(a)*17,'#253649',3)}circle(c,x-4,y-4,3,'#bdccda')}
+function mines(c,S){
+ var d=S.data||{},cells=d.cells||[],i,x,y,k,cell,col;bg(c,'#264358','#28374d');title(c,'MINESWEEPER RACE','Safe squares are worth points · Mines cost 4 · Shared field');
+ rr(c,61,81,MC*SZ+22,MR*SZ+23,13,'#182638','#8faeb8',1.5);
+ for(i=0;i<MC;i++)text(c,'ABCDEFGHIJKL'.charAt(i),MX+i*SZ+24,81,11,'#c9e0ec');
+ for(i=0;i<MR;i++)text(c,i+1,61,MY+i*SZ+24,11,'#c9e0ec');
+ for(i=0;i<MC*MR;i++){
+  x=MX+(i%MC)*SZ;y=MY+Math.floor(i/MC)*SZ;cell=cells[i]||{state:'hidden'};
+  if(cell.state==='safe'){
+   rr(c,x+1,y+1,SZ-2,SZ-2,5,'#dbe9e7','#8ba9a9',1);
+   if(cell.count>0)text(c,cell.count,x+SZ/2,y+SZ/2,24,numberColors[cell.count]||'#243955');
+   if(cell.owner)circle(c,x+6,y+6,3,color(S,cell.owner));
+  }else if(cell.state==='mine'){
+   rr(c,x+1,y+1,SZ-2,SZ-2,5,'#efb0ac','#b16b73',1.2);mineIcon(c,x+SZ/2,y+SZ/2);if(cell.owner)circle(c,x+6,y+6,3,color(S,cell.owner));
+  }else{
+   rr(c,x+1,y+2,SZ-2,SZ-2,6,'#172538');rr(c,x+1,y+1,SZ-2,SZ-5,6,grad(c,x,y,x,y+SZ,'#6d8d9b','#466c7a'),'#a7c7d0',1);
+   if(cell.state==='flag')flag(c,x+SZ/2,y+SZ/2,color(S,cell.owner));else{circle(c,x+SZ/2,y+SZ/2,2.6,'#b4d0d770');}
+  }
+ }
+ if(d.event&&typeof d.event.cell==='number'){i=d.event.cell;x=MX+(i%MC)*SZ+24;y=MY+Math.floor(i/MC)*SZ+24;c.save();c.globalAlpha=Math.max(0,1-(d.event.age||0)/1.5);circle(c,x,y,20+20*(d.event.age||0),null,d.event.kind==='mine'?'#ffb4a4':'#e5ffac',3);c.restore()}
+ rr(c,684,92,238,119,14,'#1c2b42','#a4c5ca80',1.5);text(c,'SAFE CELLS LEFT',803,120,15,'#b9d8e0');text(c,d.safe_remaining!==undefined?d.safe_remaining:'—',803,161,46,'#effbcf');text(c,(d.total_mines||14)+' mines',803,191,14,'#cde4ed');
+ rr(c,684,224,238,141,14,'#1c2b42','#89a1b880',1);text(c,'QUICK GUIDE',803,245,13,'#e5dec7');text(c,'0 = flood open area',803,271,15,'#e6eff0');text(c,'Numbers = nearby mines',803,300,15,'#e6eff0');text(c,'Flags: +1 if right at end',803,329,15,'#e6eff0');
+ var active=d.flag_mode;if(S.display){for(k in (d.flag_modes||{}))if(d.flag_modes[k])active=true}
+ rr(c,FLAGX,FLAGY,238,54,12,active?'#a17640':'#3c5267',active?'#ffdd92':'#9bbbc7',2);
+ flag(c,709,403,active?'#eec782':'#d7ebee');text(c,active?'FLAG NEXT: ON':'FLAG NEXT',815,403,17,'#fff5e5');
+ wrap(c,d.notice||'Tap a cell to reveal it',480,491,860,14,'#e3ebf6',16);
+ scoreStrip(c,S,504);
+}
+function relay(c,S,localLines){
+ var d=S.data||{},ls=d.lines||[],reveal=d.stage==='reveal'||S.phase==='results',artist=d.drawer===S.you,all=ls.concat(localLines||[]),i,l;
+ bg(c,'#2b425c','#5a3852');title(c,'PICTIONARY RELAY','ARTIST '+name(S,d.drawer)+'  ·  TURN '+(d.relay_round||1)+' / '+(d.relay_total||2));
+ rr(c,25,79,910,385,20,'#fff9ea','#ecc3ad',2);
+ c.save();c.beginPath();c.rect(29,83,902,377);c.clip();
+ for(i=0;i<all.length;i++){l=all[i];if(l&&l.length>=4)line(c,l[0],l[1],l[2],l[3],l[4]||'#243349',l[5]||6)}
+ if(!all.length&&!reveal)text(c,'Waiting for the first sketch…',480,271,24,'#8c9fa6');
+ c.restore();
+ if(reveal||artist){rr(c,285,84,390,37,12,reveal?'#dfedc6':'#c3e3e3','#799d9c',1);text(c,(reveal?'WORD WAS:  ':'DRAW THIS:  ')+(d.word||'…').toUpperCase(),480,102,19,'#34485a')}
+ timer(c,d.turn_remaining||0,reveal?2.6:22,190,469,580);
+ if(reveal)text(c,'Great round! Next artist up…',480,485,16,'#d7f0c4');
+ else if(artist)text(c,'Use the drawing surface · No letters or words!',480,485,14,'#c8e3ee');
+ else {var recent=(d.guesses||[]),g=recent.length?recent[recent.length-1]:null;text(c,g?g.name+': '+g.text:'Guess the sketch on your phone!',480,485,14,'#e0e9fc')}
+ scoreStrip(c,S,504);
+}
+var pulseClock={key:null,remaining:0,at:0};
+function pulse(c,S,t){
+ var d=S.data||{},k=(S.round_id||'')+':'+d.pulse_index+':'+d.pulse_remaining,rem=Number(d.pulse_remaining)||0;
+ if(typeof t==='number'&&isFinite(t)){
+  if(pulseClock.key!==k){pulseClock={key:k,remaining:rem,at:t}}
+  rem=pulseClock.remaining-Math.min(.25,Math.max(0,t-pulseClock.at));
+ }
+ var delta=Math.abs(rem),hit=delta<=.14,good=delta<=.30,out=Math.min(.86,Math.max(0,rem)),ring=66+out*142;
+ bg(c,'#1b2a54','#43264e');title(c,'PULSE TAP','BEAT '+(d.pulse_index||1)+' / '+(d.pulses||16)+'  ·  TAP WHEN THE RING MEETS THE TARGET');
+ // Quiet abstract visual metronome, not synchronized with any audio.
+ for(var i=0;i<5;i++){circle(c,480,273,217-i*26,null,'#b5c8e81d',1)}
+ circle(c,480,273,197,'#1a24448a','#7187b251',1);
+ circle(c,480,273,66,hit?'#8fe6ab55':good?'#f6cf6c44':'#79b9e333',hit?'#b1ffb8':'#aad9ff',5);
+ circle(c,480,273,ring,null,hit?'#a5ffb3':good?'#ffe09a':'#b0bee4',8);
+ circle(c,480,273,38,hit?'#b1f6b2':good?'#f4d78c':'#456c8e');
+ text(c,hit?'TAP!':good?'NOW':rem>0?'READY':'WAIT',480,273,17,hit||good?'#173b46':'#f1f7ff');
+ var result=d.pulse_feedback;
+ if(result&&result.age<1.2){var tone=result.kind==='perfect'?'#a7f9ad':result.kind==='good'?'#ffe1a2':'#f4a3a4';text(c,result.kind.toUpperCase()+'  +'+result.points,480,413,25,tone)}
+ else text(c,'One attempt per beat · Perfect +10 · Good +6',480,438,18,'#d7e4f8');
+ if(S.display){var rs=d.pulse_results||{},ps=S.players||[];for(i=0;i<ps.length;i++){var e=rs[ps[i].id];if(e&&e.age<1.1){var tone=e.kind==='miss'?'#f7a3a8':e.kind==='perfect'?'#b9f9b8':'#ffe0a0';text(c,ps[i].name+' '+e.kind.toUpperCase(),180+(i%2)*600,112+Math.floor(i/2)*52,15,tone)}}}
+ scoreStrip(c,S,493);
+}
+function hint(S){var d=S.data||{},me=S.you;if(S.mode==='trivia')return d.stage==='reveal'?'Answer revealed. Next question soon.':d.answer_locked?'Answer locked! Watch the screen.':'Choose A, B, C or D. Faster correct answers score more.';if(S.mode==='mines')return d.flag_mode?'FLAG NEXT ON · Confirm a tile to mark/unmark.':'Reveal safe cells. Tap FLAG NEXT before selecting a tile to flag.';if(S.mode==='relay')return d.stage==='reveal'?'Word was '+(d.word||'')+' · next artist soon.':d.drawer===me?'Draw: '+(d.word||''):'Guess the sketch. Each player draws once.';if(S.mode==='pulse')return d.pulse_feedback?d.pulse_feedback.kind.toUpperCase()+' +'+d.pulse_feedback.points:'Tap as the moving ring meets the target. One shot per beat.';return ''}
+var V7Table={draw:function(c,S,positions,t,localLines){if(S.mode==='trivia')trivia(c,S);else if(S.mode==='mines')mines(c,S);else if(S.mode==='relay')relay(c,S,localLines);else if(S.mode==='pulse')pulse(c,S,t)},hint:hint};
+root.V7Table=V7Table;if(typeof module!=='undefined')module.exports=V7Table;
+})(typeof window!=='undefined'?window:typeof globalThis!=='undefined'?globalThis:this);
