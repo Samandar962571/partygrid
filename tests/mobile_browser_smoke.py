@@ -19,6 +19,7 @@ try:
   for pg in (page,guest):
    pg.on('pageerror',lambda e:errors.append(str(e)))
    pg.goto(url+'/?online=1',wait_until='domcontentloaded')
+  assert page.evaluate('Object.keys(PGVisualRenderers).length')==32
   page.locator('#name').fill('Miku');page.locator('#create').click();page.locator('#lobby').wait_for(state='visible');code=page.locator('#roomcode').inner_text()
   guest.locator('#name').fill('Chiku');guest.locator('#code').fill(code);guest.locator('#join').click();guest.locator('#lobby').wait_for(state='visible')
   page.wait_for_function("document.getElementById('count').textContent.includes('2/8')")
@@ -90,6 +91,17 @@ try:
     x,y=board_point(200 if i==0 else 700,280);page.touchscreen.tap(x,y);page.wait_for_timeout(220);assert live_state()['data']['answer_locked']
    if mode=='mines':
     x,y=board_point(96,116);page.mouse.move(x,y);page.mouse.down();page.wait_for_timeout(490);page.mouse.up();page.wait_for_timeout(160);assert live_state()['data']['cells'][0]['state']=='flag'
+   if mode=='draw':
+    # V14 paper is deliberately inset; actual pointer coordinates must be inverse-mapped.
+    drawer=page if page.evaluate('S.data.drawer===S.you') else guest
+    drawer.wait_for_function("S.mode==='draw' && S.data.drawer===S.you")
+    if drawer.evaluate('!!S.data.word_options?.length'):
+     drawer.locator('#interactive button').first.click();drawer.wait_for_function('!S.data.word_options?.length')
+    def paper_point(x,y):
+     raw=drawer.evaluate('(v)=>PGDrawFrame.toCanvas(v[0],v[1])',[x,y]);b=drawer.locator('#board').bounding_box();return b['x']+b['width']*raw[0]/960,b['y']+b['height']*raw[1]/540
+    x,y=paper_point(105,110);xx,yy=paper_point(810,390);drawer.mouse.move(x,y);drawer.mouse.down();drawer.mouse.move(xx,yy,steps=12);drawer.mouse.up();drawer.wait_for_function('S.data.lines.length>0')
+    ss=drawer.evaluate('S.data.lines');assert abs(ss[0][0]-105)<5 and abs(ss[0][1]-110)<5,(ss[0], 'paper mapping')
+    drawer.screenshot(path=str(shots/'framed-drawing.png'))
    action('lobby');page.locator('#lobby').wait_for(state='visible')
   # Party Night: current active guests see the same authoritative ballot.
   action('configure',format='party_night')
