@@ -35,6 +35,17 @@ try:
    assert size['objectFit']=='fill',size
    assert size['board'][1]>=size['viewport'][1]*.55,(mode,size)
    return size
+  # V13: open a real host Advanced panel, apply a rule, and play the new variant.
+  page.locator('#rule-game').select_option('pulse')
+  page.locator('#v13-advanced summary').click()
+  page.locator('[data-rule-key="lanes"]').select_option('4')
+  page.locator('[data-rule-key="tempo"]').select_option('fast')
+  page.locator('#save-rules').click()
+  page.wait_for_function("S.game_config?.pulse?.lanes===4 && S.game_config?.pulse?.tempo==='fast'")
+  action('start',mode='pulse');size=state_mode('pulse')
+  assert not page.locator('#joystick').is_visible();assert page.evaluate('S.data.pulse_lanes')==4
+  page.screenshot(path=str(shots/'pulse-4lane.png'))
+  action('lobby');page.locator('#lobby').wait_for(state='visible')
   page.locator('#modes button[data-mode="tag"]').click();size=state_mode('tag');assert size['movement'] and size['action']
   page.screenshot(path=str(shots/'tag.png'))
   # Original-aspect mode and back to full-width, from the real in-game settings.
@@ -59,6 +70,8 @@ try:
   for mode in ['bingo','hockey','chess','cards','trivia','mines','draw']:
    action('start',mode=mode);size=state_mode(mode)
    assert not size['movement'],mode
+   assert not page.locator('#joystick').is_visible(),(mode,'hidden movement control visibly rendered')
+   assert not page.locator('#action').is_visible(),(mode,'hidden action visibly rendered')
    if mode in ['bingo','hockey','mines','chess']:page.screenshot(path=str(shots/(mode+'.png')))
    def live_state():
     return page.request.get(url+'/api/state?code='+req['code'],headers={'X-Party-Token':req['token']}).json()
@@ -70,7 +83,11 @@ try:
     x,y=board_point(target,me['y']);page.mouse.move(x,y);page.mouse.down();page.wait_for_timeout(420);page.mouse.up()
     data=live_state();assert abs(next(v for v in data['players'] if v['id']==data['you'])['x']-x0)>5
    if mode=='trivia':
-    x,y=board_point(200,280);page.touchscreen.tap(x,y);page.wait_for_timeout(220);assert live_state()['data']['answer_locked']
+    page.get_by_role('button',name='REMOVE ONE WRONG').click()
+    page.wait_for_function("Number.isInteger(S.data.trivia_eliminated)")
+    eliminated=page.evaluate('S.data.trivia_eliminated');assert not page.get_by_role('button',name='REMOVE ONE WRONG').count()
+    i=0 if eliminated!=0 else 1
+    x,y=board_point(200 if i==0 else 700,280);page.touchscreen.tap(x,y);page.wait_for_timeout(220);assert live_state()['data']['answer_locked']
    if mode=='mines':
     x,y=board_point(96,116);page.mouse.move(x,y);page.mouse.down();page.wait_for_timeout(490);page.mouse.up();page.wait_for_timeout(160);assert live_state()['data']['cells'][0]['state']=='flag'
    action('lobby');page.locator('#lobby').wait_for(state='visible')

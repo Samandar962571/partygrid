@@ -15,3 +15,16 @@ body.arcade-neon:not(.playing) .gamecard{border-color:#657fb766}
 @media(prefers-reduced-motion:reduce){.fx-round-banner{animation:none}.fx-confetti{display:none!important}}
 body.reduced-motion .fx-round-banner{animation:none}
 body.reduced-motion .fx-confetti{display:none!important}
+
+/* Shared V13 feedback: no expensive shadow or screen shake. */
+#fx-banner-tip{display:block;font-size:11px;line-height:1.25;margin-top:3px;white-space:normal;max-width:340px;color:#d8edff}
+.fx-score-pop{position:absolute;top:max(48px,calc(env(safe-area-inset-top) + 40px));left:12px;z-index:24;border:1px solid #acf4d2;background:#102338ef;color:#c2ffdc;padding:5px 9px;border-radius:9px;font-size:12px;font-weight:900;pointer-events:none;animation:v13score .65s ease both}
+.fx-final{border-color:#ffce8c!important;color:#ffe3ac!important;background:#402b38!important}
+@keyframes v13score{0%{opacity:0;transform:translateY(3px)}15%,80%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-5px)}}
+@media (prefers-reduced-motion:reduce){.fx-score-pop{animation:none!important}}
+body.reduced-motion .fx-score-pop{animation:none!important}
+body.controller-mode .fx-score-pop{top:50px;left:8px}
+#v13-advanced{grid-column:1/-1;background:#172a41;border:1px solid #547291;border-radius:10px;padding:8px}
+#v13-advanced summary{cursor:pointer;font-weight:700;color:#aef1ce}
+#v13-rule-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:7px}
+#v13-rule-list label{font-size:12px;min-width:0}#v13-rule-list select{width:100%;min-width:0}

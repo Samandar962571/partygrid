@@ -406,3 +406,7 @@ body.playing.touch-device #game{height:var(--pg-vh,100vh);max-height:100vh;min-h
  body.playing.touch-device:not(.controller-mode) #game .joystick{max-width:clamp(48px,22dvh,104px)}
  body.playing.touch-device:not(.controller-mode) #game .controls .primary{max-width:clamp(44px,19dvh,86px);flex-shrink:1}
 }
+/* The legacy display:contents overlay must not override hidden controls. */
+body.playing #game #movement[hidden],body.playing #game #movement [hidden],body.playing #game #board[hidden],body.playing #game #controllercard[hidden]{display:none!important}
+/* Keep the fullscreen prompt from covering in-canvas HUDs in landscape. The icon remains available in the game bar. */
+@media(orientation:landscape) and (max-height:620px){body.playing.touch-device #game #fullscreen-nudge{top:8px;left:auto;right:8px;transform:none;font-size:10px;min-height:24px;padding:2px 7px;opacity:.88}}

@@ -1,4 +1,4 @@
-# PartyGrid V12.1 🎮
+# PartyGrid V13 🎮
 
 32 original multiplayer party games for phones, PCs and shared TVs. Play online private rooms through a hosted WebSocket service, or direct browser-to-browser Local Play using WebRTC on the same Wi-Fi. Optional standalone LAN host is retained.
 
@@ -86,6 +86,10 @@ python -m pip install -r requirements.txt
 python online_server.py
 ```
 Or Docker: `docker build -t partygrid .` and `docker run --rm -p 8765:8765 partygrid`. The Docker build generates the browser engine and web bundles from source. Render Free is supported as a hobby host; link the GitHub main branch, Docker runtime, Free plan, region near players, health path `/health`.
+
+## V13 game upgrade
+- Game-specific mechanics, maps, feedback and optional rules, based on the Master Upgrade Book. See [V13 release notes](docs/V13_RELEASE.md) for implemented and deferred proposals.
+- Keeps online private rooms, direct browser Local Play, standalone LAN, original controls and the V12.1 mobile viewport hotfix.
 
 ## V12.1 highlights
 - Optional neon menu theme, lightweight round-start banner and short, motion-aware result confetti. Disabled on lower quality for live play performance.
