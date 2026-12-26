@@ -18,8 +18,14 @@ def settings(r,a):
     init(r)
     mode=a.get('game')
     if isinstance(mode,str) and len(mode)<30:
-        allowed={'map','powerups','laps','goalLimit','duration','difficulty','pack'}
+        allowed={'map','powerups','laps','goalLimit','duration','difficulty','pack','rounds','pattern','quick','turnTime','hints'}
         raw=a.get('settings',{});raw=raw if isinstance(raw,dict) else {};conf={k:v for k,v in raw.items() if k in allowed and isinstance(v,(str,int,bool)) }
+        if 'difficulty' in conf and conf['difficulty'] not in ('easy','normal','hard'):conf.pop('difficulty',None)
+        if 'rounds' in conf and (type(conf['rounds']) is not int or not 1<=conf['rounds']<=5):conf.pop('rounds',None)
+        if 'turnTime' in conf and (type(conf['turnTime']) is not int or not 8<=conf['turnTime']<=30):conf.pop('turnTime',None)
+        if 'pattern' in conf and conf['pattern'] not in ('lines','one-line','two-lines','corners','full-house'):conf.pop('pattern',None)
+        if 'quick' in conf and type(conf['quick']) is not bool:conf.pop('quick',None)
+        if 'hints' in conf and type(conf['hints']) is not bool:conf.pop('hints',None)
         if conf.get('pack') not in ('general','tech','desi','anime','custom'):conf.pop('pack',None)
         if conf.get('pack')=='custom' and mode not in r['content_packs']:raise ValueError('Upload a custom pack first')
         r['game_config'].setdefault(mode,{}).update(conf)

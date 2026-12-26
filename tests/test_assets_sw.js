@@ -1,4 +1,4 @@
-/* Native VM regression for the actual V10 bundles and safe SW routing. */
+/* Native VM regression for the actual V12 bundles and safe SW routing. */
 'use strict';
 const assert = require('assert'), fs = require('fs'), path = require('path'), vm = require('vm');
 const web = path.join(__dirname, '..', 'web');
@@ -67,9 +67,9 @@ function request(url,opts={}) {
   assert(skipped);
   assert.equal(store.size,1);
   const key=[...store.keys()][0];
-  assert(/^partygrid-static-v10-[0-9a-f]{16}$/.test(key));
+  assert(/^partygrid-static-v12-[0-9a-f]{16}$/.test(key));
   const installed=store.get(key);
-  assert.equal(installed.size,18);
+  assert.equal(installed.size,21);
   for(const url of installed.keys())assert(!new URL(url).search && !url.includes('/api/'));
   store.set('partygrid-static-v9-old',new Map());store.set('other-site-cache',new Map());
   await lifecycle('activate');assert(claimed && !store.has('partygrid-static-v9-old') && store.has('other-site-cache'));

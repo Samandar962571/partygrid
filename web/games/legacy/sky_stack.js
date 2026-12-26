@@ -117,6 +117,7 @@ function draw(ctx,S,positions,time){
    text('NEXT',x+w-35,33,8,'#668ba4');nextBox(l.next||'puff',x+w-13,33);
    if(l.unstable){rr(center-w/2,58,w,22,7,'#fff0b6','#b68b5a',1.5);text('WOBBLE!',center,69,12,'#8a6241')}
    else if(p.finished||l.status==='TOP'){rr(center-w/2,58,w,24,8,'#fff0b5','#9a8965',1.4);text('SKY HIGH!',center,70,12,'#7b6440')}
+   else if(l.milestoneFlash>0){rr(center-w/2,58,w,22,7,'#fff5b6','#a98554',1.5);text('★ '+(l.milestone*25)+'% HIGH!',center,69,12,'#7c6542')}
    else if(l.flash>0&&l.status==='NICE'){text('NICE!',center,66,12,'#467ca2');shine(center-27,66,5,'#fff3ad');shine(center+27,66,5,'#fff3ad')}
    else if(l.flash>0&&l.status==='MISSED')text('Oops!',center,66,13,'#9b658c');
  }
@@ -131,7 +132,7 @@ function draw(ctx,S,positions,time){
    ctx.save();ctx.beginPath();ctx.rect(idx*width+3,49,width-6,H-49);ctx.clip();
    ctx.translate(center-LANE/2*scale,0);ctx.scale(scale,1);
    laneCloud(d.base||84);
-   if(l.ghost_y!=null&&l.active){piece({shape:l.active.shape,rot:l.active.rot,x:l.active.x,y:l.ghost_y,color:l.active.color},true)}
+   if(l.ghost_y!=null&&l.active){line([[l.active.x,l.active.y],[l.active.x,l.ghost_y]],rgba('#476987',.24),1);piece({shape:l.active.shape,rot:l.active.rot,x:l.active.x,y:l.ghost_y,color:l.active.color},true)}
    var ids=l.unstable?l.unstable.ids||[]:[];
    for(var i=0;i<(l.stack||[]).length;i++){
      var q=l.stack[i],wobble=ids.indexOf(q.id)>=0,shake=wobble?Math.sin(time*32+q.id*.5)*2.5:0;
@@ -158,7 +159,7 @@ function draw(ctx,S,positions,time){
  }
  // Footer is in unplayable cloud space; provides map context without obscuring pieces.
  rr(337,517,286,19,8,rgba('#fff8e8',.92),T.accent,1.1);
- var wind=d.wind||0;var label=(d.map_name||'Cotton Clouds')+(d.map==='breeze'?' · Wind '+(wind>.7?'→':wind<-.7?'←':'·'):'');
+ var wind=d.wind||0;var label=(d.map_name||'Cotton Clouds')+(d.wind_strength?' · Wind '+(wind>.7?'→':wind<-.7?'←':'·'):'');
  text(label,480,527,11,T.accent);
  ctx.restore();
 }

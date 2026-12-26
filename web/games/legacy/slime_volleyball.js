@@ -65,6 +65,8 @@ function draw(ctx,S,positions,time){
    var color=TEAM[p.team]||'#7fdac8',own=p.id===S.you,bob=p.grounded?Math.sin(time*5+x*.03)*1.4:0,bodyY=y+bob;
    ell(x,floor+5,33,7,'rgba(33,60,69,.26)');
    if(own)dot(x,y,38,null,'#fff6ae',3);
+   if(p.spike>0)dot(x,y,40,null,'#ffdd85',4);
+   if(p.dive>0){ell(x,y+13,42,15,'rgba(220,255,250,.32)');path([[x-39,y+9],[x-58,y+9]],'#fff6d9',3)}
    ctx.save();ctx.translate(x,bodyY);
    ctx.beginPath();ctx.moveTo(-31,23);ctx.bezierCurveTo(-36,2,-26,-31,0,-32);ctx.bezierCurveTo(26,-32,36,2,31,23);ctx.quadraticCurveTo(0,32,-31,23);ctx.closePath();
    ctx.fillStyle=grad(-19,-31,24,31,[[0,'#e3ffff'],[.23,color],[.82,color],[1,'#285c82']]);ctx.fill();ctx.strokeStyle='#22405f';ctx.lineWidth=3;ctx.stroke();
@@ -100,7 +102,7 @@ function draw(ctx,S,positions,time){
  }
  function celebration(){
    if(!(d.pause>0))return;
-   var message=d.lastTeam===0?'BLUE POINT!':d.lastTeam===1?'PINK POINT!':'SERVE!',col=d.lastTeam>=0?TEAM[d.lastTeam]:'#fff1bc',j,a,r,x,y;
+   var message=d.lastTeam===0?'BLUE POINT!':d.lastTeam===1?'PINK POINT!':'SERVE · '+(d.serve===0?'BLUE':'PINK'),col=d.lastTeam>=0?TEAM[d.lastTeam]:'#fff1bc',j,a,r,x,y;
    if(d.lastTeam>=0){for(j=0;j<35;j++){a=j*2.399;r=45+(1-Math.min(1,d.pause/1.35))*120+j%6*7;x=480+Math.cos(a)*r;y=190+Math.sin(a)*r*.55;ctx.save();ctx.translate(x,y);ctx.rotate(a+time*4);rect(-4,-2,8,4,j%2?col:'#fff4ae');ctx.restore()}}
    rr(315,161,330,59,15,'#284765','#f8f7d9',2.1);label(message,480,190,30,col);
  }
@@ -114,9 +116,9 @@ function hint(S){
  if(S.phase==='results')return S.message||'Round complete!';
  if(d.pause>0)return d.lastTeam===0?'Blue point!':d.lastTeam===1?'Pink point!':'Serving…';
  var goal=d.goalLimit||(me&&me.goalLimit)||5;
- return me?(me.team===0?'Blue':'Pink')+' team · Move left/right; jump into the ball · First to '+goal+(me.feedbackTime>.1&&me.feedback?' · '+me.feedback:''):'Keep the ball off your half of the court · First to '+goal+' points';
+ return me?(me.team===0?'Blue':'Pink')+' team · Move + jump; air tap = spike; down + tap = dive · First to '+goal+(me.feedbackTime>.1&&me.feedback?' · '+me.feedback:''):'Keep the ball off your half of the court · First to '+goal+' points';
 }
-function actionLabel(){return 'JUMP'}
+function actionLabel(S){var a=S&&S.players||[];for(var i=0;i<a.length;i++){if(a[i].id===S.you)return a[i].grounded?'JUMP / DIVE':'SPIKE'}return 'JUMP'}
 root.V7Sports={draw:draw,hint:hint,actionLabel:actionLabel,modeIds:['volley']};
 if(typeof module!=='undefined'&&module.exports)module.exports=root.V7Sports;
 })(typeof globalThis==='undefined'?this:globalThis);

@@ -146,6 +146,7 @@ class DriveTests(unittest.TestCase):
         p=r['players']['0'];d['pause']=0;p.update(x=445,y=270,kicks=2)
         e.action(r,p,{},0)
         self.assertEqual(p['feedback'],'POWER SHOT!');self.assertGreater(d['ball']['vx'],650)
+        e.timeout(r);self.assertEqual(r['phase'],'playing');self.assertTrue(d['goldenGoal'])
         e.timeout(r);self.assertEqual(r['phase'],'results')
 
     def test_map_options_invalid_fallback(self):

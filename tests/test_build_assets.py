@@ -68,7 +68,7 @@ def main():
     builder.build_bundles();builder.build_atlas()
     assert before == {p: digest(p) for p in (modern,tv,atlas,css)}
     cache = builder.stamp_service_worker()
-    assert re.fullmatch(r"partygrid-static-v10-[0-9a-f]{16}", cache)
+    assert re.fullmatch(r"partygrid-static-v12-[0-9a-f]{16}", cache)
     assert cache in (WEB/"sw.js").read_text()
     print(f"PASS asset bundling: {len(modern_sources)+len(legacy_sources)} organized renderers, ES5 TV modules")
     print(f"PASS WebP atlas: {info['count']} original PNGs unchanged; each atlas tile and CSS offset verified")

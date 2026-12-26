@@ -13,7 +13,7 @@ def event(d,t,kind,x,y,color='#fff',name=''):
     d.setdefault('events',[]).append(dict(kind=kind,x=x,y=y,color=color,name=name,time=t))
     d['events']=d['events'][-36:]
 def spawn(p,x,y,t,cp=0):
-    p.update(x=x,y=y,vx=0.,vy=0.,grounded=True,ground_id='',jumps_left=2,facing=1 if x<W/2 else -1,dash_until=0.,dash_ready=0.,drop_until=0.,jump_latch=False,checkpoint=cp,landed_time=t,finished=False,alive=True)
+    p.update(x=x,y=y,vx=0.,vy=0.,grounded=True,ground_id='',jumps_left=2,facing=1 if x<W/2 else -1,dash_until=0.,dash_ready=0.,drop_until=0.,jump_latch=False,checkpoint=cp,landed_time=t,finished=False,alive=True,shield_until=0.,freeze_until=0.)
 def reset_timer(d,t):
     total=random.randint(40,60);d.update(boom=t+total,countdown=total,immune=t+1.1,round=d.get('round',0)+1)
 TAG_MAPS=('classic','moon','garden','neon','ice','cloud','candy')
@@ -41,6 +41,16 @@ def tag_map(name,t):
      'candy':[(400,330,130,105,4.8)]
     }
     for i,(x,y,w,a,period) in enumerate(lifts[name]):platforms.append(pt(x,y,w,'lift',id='lift'+str(i),base=x,amp=a,period=period))
+    # Extra vertical lift gives the cartoon arenas both horizontal and vertical
+    # routes. Every deck is still a generous one-way platform with a safe floor.
+    vertical={
+      'classic':(282,199,96,34,5.2),'moon':(586,198,92,36,5.8),
+      'garden':(215,160,105,32,5.5),'neon':(596,169,90,31,5.1),
+      'ice':(210,165,92,38,6.4),'cloud':(245,213,94,31,5.9),
+      'candy':(140,162,96,34,4.9)
+    }
+    vx,vy,vw,va,vperiod=vertical[name]
+    platforms.append(pt(vx,vy,vw,'lift',id='vertical',base_y=vy,amp=va,period=vperiod,axis='y'))
     springs={'garden':[(300,505),(660,505)],'cloud':[(225,505),(735,505)],'candy':[(480,505)]}.get(name,[])
     pads=[dict(x=x,y=y,kind='spring') for x,y in springs]
     if name=='neon':pads.extend([dict(x=160,y=505,kind='boost'),dict(x=800,y=505,kind='boost')])
@@ -75,14 +85,28 @@ def update_tag_pickups(r,t):
         plat=random.choice([b for b in d['platforms'] if b['kind']!='lift'])
         x=clamp(plat['x']+random.uniform(.28,.72)*plat['w'],25,W-25);y=plat['y']-32
         if not any(math.hypot(x-q['x'],y-q['y'])<65 for q in d['pickups']):
-            d['pickups'].append(dict(x=x,y=y,kind=random.choice(['speed','dash','spring']),expires=t+16))
+            d['pickups'].append(dict(x=x,y=y,kind=random.choice(['speed','dash','spring','shield','freeze']),expires=t+16))
         d['next_pickup']=t+5.5
     for q in d['pickups'][:]:
         if t>=q['expires']:d['pickups'].remove(q);continue
-        p=next((p for p in players(r) if p['alive'] and math.hypot(p['x']-q['x'],p['y']-q['y'])<32),None)
+        candidates=[p for p in players(r) if p['alive'] and math.hypot(p['x']-q['x'],p['y']-q['y'])<32]
+        p=min(candidates,key=lambda p:(math.hypot(p['x']-q['x'],p['y']-q['y']),p['id'])) if candidates else None
         if p:
             if q['kind']=='speed':p['speed_until']=t+4.5
             elif q['kind']=='dash':p['dash_ready']=t
+            elif q['kind']=='shield':
+                p['shield_until']=t+10.
+                d['last_event']=p['name']+' found a shield!'
+            elif q['kind']=='freeze':
+                frozen=[]
+                for other in players(r):
+                    if other is p or not other['alive']:continue
+                    if r.get('format')=='teams' and other.get('team')==p.get('team'):continue
+                    if math.hypot(other['x']-p['x'],other['y']-p['y'])<240:
+                        other['freeze_until']=max(other.get('freeze_until',0),t+1.3)
+                        frozen.append(other)
+                        event(d,t,'freeze',other['x'],other['y'],'#b7f5ff',other['name'])
+                d['last_event']=p['name']+' used a frosty power-up!'
             else:p['jumps_left']=2;p['vy']=-650;p['grounded']=False;p['ground_id']=''
             d['pickups'].remove(q);event(d,t,'pickup',q['x'],q['y'],p['color'],q['kind'])
 def start_race(r,t):
@@ -101,7 +125,10 @@ def update_platforms(d,t):
     for b in d.get('platforms',[]):
         if 'base' in b:
             old=b['x'];b['x']=b['base']+math.sin((t-d.get('started',t))*2*math.pi/b['period'])*b['amp']
-            delta[b['id']]=b['x']-old
+            delta[b['id']]=(b['x']-old,0.)
+        elif 'base_y' in b:
+            old=b['y'];b['y']=b['base_y']+math.sin((t-d.get('started',t))*2*math.pi/b['period'])*b['amp']
+            delta[b['id']]=(0.,b['y']-old)
     return delta
 def jump(r,p,t):
     if p['jumps_left']<=0:return
@@ -113,6 +140,7 @@ def dash(r,p,t):
     p['dash_until']=t+.24;p['dash_ready']=t+3.1;p['vy']*=.20
     event(r['data'],t,'dash',p['x'],p['y'],p['color'])
 def action(r,p,a,t):
+    if r.get('mode')=='tag' and t<p.get('freeze_until',0):return
     kind=a.get('kind','dash')
     if kind=='jump':jump(r,p,t)
     elif kind=='drop':
@@ -122,12 +150,19 @@ def step(r,p,dt,t,delta,race=False):
     if not p['alive'] or p['finished']:return
     d=r['data'];plats=d['platforms']
     dx=clamp(p.get('dx',0),-1,1);dy=clamp(p.get('dy',0),-1,1)
+    # Lift passengers move with both axes. A frozen mascot rides its deck but
+    # cannot jump or sprint until the brief cartoon ice effect expires.
+    if p.get('grounded'):
+        shift=delta.get(p.get('ground_id'),(0.,0.))
+        if not isinstance(shift,(tuple,list)):shift=(shift,0.)
+        p['x']=clamp(p['x']+shift[0],R,W-R);p['y']+=shift[1]
+    if not race and t<p.get('freeze_until',0):
+        p['vx']=p['vy']=0.;p['jump_latch']=dy<-.65;return
     if abs(dx)>.12:p['facing']=1 if dx>0 else -1
     # Up on a stick/D-pad is a jump edge; explicit Jump button also works.
     if dy<-.65 and not p.get('jump_latch'):jump(r,p,t);p['jump_latch']=True
     elif dy>-.35:p['jump_latch']=False
     if dy>.7 and p.get('grounded') and p.get('ground_id') not in ('floor','r0'):p['drop_until']=t+.25;p['y']+=7;p['grounded']=False
-    if p.get('grounded'):p['x']+=delta.get(p.get('ground_id'),0)
     active_dash=t<p.get('dash_until',0)
     speed=270
     if not race and t<p.get('speed_until',0):speed*=1.28
@@ -180,14 +215,20 @@ def tick_tag(r,dt,t):
         for p in alive:p['score']+=1
         if len(alive)==1:finish(r,alive[0]['name']+' wins!');return
         d['holder']=random.choice(alive)['id'];reset_timer(d,t)
+        for p in alive:p.update(shield_until=0.,freeze_until=0.)
         if d.get('rotation'):
             setup_tag_map(r,random.choice([m for m in TAG_MAPS if m!=d['map']]),t,True);d['last_event']='New arena: '+d['map_title']
     elif t>=d['immune']:
         near=[p for p in alive if p is not holder and abs(p['x']-holder['x'])<35 and abs(p['y']-holder['y'])<32]
         if near:
             receiver=min(near,key=lambda p:math.hypot(p['x']-holder['x'],p['y']-holder['y']))
-            d.update(holder=receiver['id'],immune=t+.85,last_event='Passed to '+receiver['name'],transfer_count=d.get('transfer_count',0)+1)
-            event(d,t,'swap',(holder['x']+receiver['x'])/2,(holder['y']+receiver['y'])/2,receiver['color'],receiver['name'])
+            if receiver.get('shield_until',0)>t:
+                receiver['shield_until']=0.;d['immune']=t+.65
+                d['last_event']='Shield blocked the pass!'
+                event(d,t,'shield',receiver['x'],receiver['y'],'#a8ffcf',receiver['name'])
+            else:
+                d.update(holder=receiver['id'],immune=t+.85,last_event='Passed to '+receiver['name'],transfer_count=d.get('transfer_count',0)+1)
+                event(d,t,'swap',(holder['x']+receiver['x'])/2,(holder['y']+receiver['y'])/2,receiver['color'],receiver['name'])
 def tick_race(r,dt,t):
     d=r['data']
     for p in players(r):

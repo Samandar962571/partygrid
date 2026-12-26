@@ -9,17 +9,22 @@ from partygrid import content_packs
 MODES = {
     'trivia': ('Trivia Showdown', 96, 2, 8, 'Answer eight quick questions. Correct answers earn speed bonuses.', 'tap', True),
     'mines': ('Minesweeper Race', 125, 2, 8, 'Race to uncover safe cells on a shared field. Mines cost points!', 'tap', False),
-    'relay': ('Pictionary Relay', 224, 2, 8, 'Take turns drawing mystery words and score for every correct guess.', 'draw', False),
+    'relay': ('Pictionary Relay', 224, 2, 8, 'Take turns drawing mystery words and score for every correct guess.', 'draw', True),
     'pulse': ('Pulse Tap', 32, 2, 8, 'Tap in sync with the visual pulse. Each beat is one attempt.', 'tap', True),
 }
 
 # Backward-compatible aliases for default content; pack selection lives in content_packs.
 QUESTIONS = content_packs.GENERAL_QUESTIONS
 WORDS = content_packs.GENERAL_WORDS
-CONTROLLER_KEYS = {"pack_id","pack_name"}
+CONTROLLER_KEYS = {"pack_id","pack_name","difficulty","trivia_streaks","trivia_best_streak","trivia_multiplier","trivia_answer_time",
+    "relay_hint","relay_eligible","relay_team_mode","relay_gallery","pulse_combo","pulse_accuracy","pulse_stats","pulse_window","pulse_offset_ms","mine_difficulty","total_mines"}
 PALETTE=['#243349','#ef6262','#f3bd31','#3aab7d','#397fe8','#9b60e5','#ffffff']
 W,H=960,540
 
+def config(r,mode):return r.get('game_config',{}).get(mode,{})
+def difficulty(r,mode):
+    value=config(r,mode).get('difficulty','normal')
+    return value if value in ('easy','normal','hard') else 'normal'
 def clamp(x,lo,hi):return min(hi,max(lo,x))
 def players(r):return list(r['players'].values())
 def now():return time.monotonic()
@@ -49,21 +54,27 @@ def choice_of(a):
 def trivia_question(d,t):
     q,options,correct,explain=d['deck'][d['trivia_round']-1]
     indices=list(range(4));random.shuffle(indices)
-    d.update(question=q,options=[options[i] for i in indices],correct=indices.index(correct),explanation=explain,answered={},stage='answer',deadline=t+9.,event=None)
+    d.update(question=q,options=[options[i] for i in indices],correct=indices.index(correct),explanation=explain,answered={},stage='answer',deadline=t+d.get('trivia_answer_time',9.),event=None,trivia_multiplier=2 if d['trivia_round']==d['trivia_total'] else 1)
 def trivia_start(r,t):
     d=r['data'];questions=content_packs.get_questions(r);pack=content_packs.pack_summary(r,'trivia')
-    total=min(8,len(questions));d.update(deck=random.sample(questions,total),trivia_round=1,trivia_total=total,pack_id=pack['id'],pack_name=pack['name']);trivia_question(d,t)
+    total=min(8,len(questions));level=difficulty(r,'trivia');answer_time={'easy':12.,'normal':9.,'hard':7.}[level]
+    d.update(deck=random.sample(questions,total),trivia_round=1,trivia_total=total,pack_id=pack['id'],pack_name=pack['name'],difficulty=level,trivia_answer_time=answer_time,trivia_streaks={p['id']:0 for p in players(r)},trivia_best_streak={p['id']:0 for p in players(r)})
+    if 'until' in r and not config(r,'trivia').get('duration'):r['until']=max(r['until'],t+total*(answer_time+2.4)+1)
+    trivia_question(d,t)
 def trivia_reveal(r,t):
     d=r['data']
     if d['stage']!='answer':return
-    for id,res in d['answered'].items():
-        if id in r['players']:r['players'][id]['score']+=res['points']
+    for p in players(r):
+        id=p['id'];res=d['answered'].get(id)
+        if res:p['score']+=res['points']
+        streak=(d['trivia_streaks'].get(id,0)+1) if res and res['correct'] else 0
+        d['trivia_streaks'][id]=streak;d['trivia_best_streak'][id]=max(streak,d['trivia_best_streak'].get(id,0))
     d['stage']='reveal';d['deadline']=t+2.4
 def trivia_action(r,p,a,t):
     d=r['data'];i=choice_of(a)
     if i is None or d['stage']!='answer' or t>=d['deadline'] or p['id'] in d['answered']:return
     correct=i==d['correct']
-    pts=100+int(max(0,d['deadline']-t)*7) if correct else 0
+    pts=(100+int(max(0,d['deadline']-t)*7)+min(5,d['trivia_streaks'].get(p['id'],0))*12)*d['trivia_multiplier'] if correct else 0
     d['answered'][p['id']]={'choice':i,'points':pts,'correct':correct}
     if len(d['answered'])>=len(r['players']):trivia_reveal(r,t)
 def trivia_tick(r,t):
@@ -87,9 +98,10 @@ def mine_cell(a):
     col,row=int((x-MX)//MCELL),int((y-MY)//MCELL)
     return row*MC+col if 0<=col<MC and 0<=row<MR else None
 def mines_start(r,t):
-    r['data'].update(mines=None,counts=[],revealed={},flags={},flag_modes={},safe_remaining=MC*MR-MINES,event=None,notice='Find safe squares. Your first reveal is safe.',complete=False,rows=MR,cols=MC,total_mines=MINES)
+    level=difficulty(r,'mines');n={'easy':10,'normal':MINES,'hard':20}[level]
+    r['data'].update(mines=None,counts=[],revealed={},flags={},flag_modes={},safe_remaining=MC*MR-n,event=None,notice='Find safe squares. Your first reveal is safe.',complete=False,rows=MR,cols=MC,total_mines=n,mine_difficulty=level)
 def mines_deal(d,i):
-    safe={i,*mine_neighbours(i)};d['mines']=random.sample([x for x in range(MC*MR) if x not in safe],MINES)
+    safe={i,*mine_neighbours(i)};d['mines']=random.sample([x for x in range(MC*MR) if x not in safe],d['total_mines'])
     mine=set(d['mines']);d['counts']=[-1 if x in mine else sum(j in mine for j in mine_neighbours(x)) for x in range(MC*MR)]
 def mines_finish(r):
     d=r['data']
@@ -111,7 +123,7 @@ def mines_action(r,p,a,t):
     if a.get('kind')=='flag' or a.get('flag') is True or d['flag_modes'].pop(p['id'],False):
         if d['flags'].get(k)==p['id']:
             del d['flags'][k];d['notice']=p['name']+' removed a flag.'
-        elif k not in d['flags'] and len(d['flags'])<MINES:
+        elif k not in d['flags'] and len(d['flags'])<d['total_mines']:
             d['flags'][k]=p['id'];d['notice']=p['name']+' marked a possible mine.'
         return
     if k in d['flags']:
@@ -123,15 +135,15 @@ def mines_action(r,p,a,t):
         d['revealed'][k]=p['id'];p['score']=max(0,p['score']-4)
         d['notice']=p['name']+' hit a mine! −4 points';d['event']=event(p,'mine',t,cell=i);return
     # BFS flood fill zeroes and their safe adjacent numbered boundary.
-    q=deque([i]);n=0
+    q=deque([i]);n=0;cascade=[]
     while q:
         j=q.popleft();key=str(j)
         if key in d['revealed'] or key in d['flags'] or d['counts'][j]==-1:continue
-        d['revealed'][key]=p['id'];n+=1
+        d['revealed'][key]=p['id'];n+=1;cascade.append(j)
         if d['counts'][j]==0:q.extend(mine_neighbours(j))
     d['safe_remaining']-=n;p['score']+=n
     d['notice']=p['name']+' found '+str(n)+(' safe square' if n==1 else ' safe squares')+'!'
-    d['event']=event(p,'safe',t,cell=i,count=n)
+    d['event']=event(p,'safe',t,cell=i,count=n,cascade=cascade)
     if d['safe_remaining']<=0:mines_finish(r)
 
 # Pictionary relay. Every connected player gets one chance to draw.
@@ -139,25 +151,50 @@ def relay_round(r,t):
     d=r['data']
     while d['relay_round']<d['relay_total'] and d['order'][d['relay_round']] not in r['players']:d['relay_round']+=1
     if d['relay_round']>=d['relay_total']:finish(r,'Relay complete');return
-    d.update(drawer=d['order'][d['relay_round']],word=d['words'][d['relay_round']],lines=[],guesses=[],guessed=[],stage='draw',deadline=t+22.,event=None)
+    drawer=d['order'][d['relay_round']]
+    eligible=[p['id'] for p in players(r) if p['id']!=drawer and (not d['relay_team_mode'] or p.get('team')==r['players'][drawer].get('team'))]
+    d.update(drawer=drawer,word=d['words'][d['relay_round']],lines=[],guesses=[],guessed=[],relay_eligible=eligible,stage='draw',deadline=t+22.,event=None)
 def relay_start(r,t):
     d=r['data'];order=[p['id'] for p in players(r)];random.shuffle(order)
     words=content_packs.get_words(r,'relay');pack=content_packs.pack_summary(r,'relay')
-    d.update(order=order,words=random.sample(words,len(order)),relay_round=0,relay_total=len(order),pack_id=pack['id'],pack_name=pack['name']);relay_round(r,t)
+    d.update(order=order,words=random.sample(words,len(order)),relay_round=0,relay_total=len(order),pack_id=pack['id'],pack_name=pack['name'],relay_team_mode=r.get('format')=='teams' and len(order)>=4,relay_hints=config(r,'relay').get('hints',True) is not False,relay_gallery=[]);relay_round(r,t)
 def normalize(s):return content_packs.normalize_word(s)
-def relay_reveal(d,t):d['stage']='reveal';d['deadline']=t+2.6
+def relay_reveal(d,t):
+    if d['stage']!='draw':return
+    # Only previous/revealed drawings enter the gallery, downsampled for snapshots.
+    lines=d['lines'];step=max(1,math.ceil(len(lines)/160))
+    d.setdefault('relay_gallery',[]).append({'drawer':d['drawer'],'word':d['word'],'lines':[l[:] for l in lines[::step]],'guesses':len(d['guessed'])})
+    d['relay_gallery']=d['relay_gallery'][-8:]
+    d['stage']='reveal';d['deadline']=t+2.6
+def relay_hint(word,remaining):
+    if remaining>14:return ''
+    parts=word.split();lengths=' · '.join(str(len(p)) for p in parts)
+    if remaining>7:return 'Word lengths: '+lengths
+    return 'Starts: '+' '.join((p[0]+'_'*(min(len(p),12)-1)) if len(p)>2 else '_'*len(p) for p in parts)
+def relay_undo(d):
+    # Browser sends contiguous segments rather than stroke objects. Undo the
+    # latest contiguous same-style stroke, bounded to 120 segments.
+    lines=d['lines']
+    if not lines:return
+    last=lines.pop();n=1
+    while lines and n<120:
+        prev=lines[-1]
+        if prev[2:4]!=last[:2] or prev[4:]!=last[4:]:break
+        last=lines.pop();n+=1
+
 def relay_action(r,p,a,t):
     d=r['data']
     if d['stage']!='draw' or t>=d['deadline']:return
     if p['id']==d['drawer']:
         if a.get('clear') is True:d['lines']=[];return
+        if a.get('undo') is True:relay_undo(d);return
         pts=a.get('line')
         if isinstance(pts,list) and len(pts) in (4,6) and len(d['lines'])<2200 and all(type(x) in (float,int) and math.isfinite(x) for x in pts[:4]):
             color=pts[4] if len(pts)==6 and pts[4] in PALETTE else PALETTE[0]
             width=pts[5] if len(pts)==6 and pts[5] in (3,6,12,20) else 6
             d['lines'].append([clamp(x,0,W if i%2==0 else H) for i,x in enumerate(pts[:4])]+[color,width])
         return
-    if p['id'] in d['guessed']:return
+    if p['id'] in d['guessed'] or p['id'] not in d['relay_eligible']:return
     guess=str(a.get('guess','')).strip()[:60]
     if not guess:return
     guess_key=normalize(guess);correct=bool(guess_key) and guess_key==normalize(d['word'])
@@ -165,12 +202,12 @@ def relay_action(r,p,a,t):
         d['guessed'].append(p['id']);p['score']+=10+int(max(0,d['deadline']-t)/5)
         if d['drawer'] in r['players']:r['players'][d['drawer']]['score']+=5
         d['event']=event(p,'correct',t);d['guesses'].append({'name':p['name'],'text':'guessed correctly!'})
-        if all(q['id']==d['drawer'] or q['id'] in d['guessed'] for q in players(r)):relay_reveal(d,t)
+        if all(id in d['guessed'] or id not in r['players'] for id in d['relay_eligible']):relay_reveal(d,t)
     else:d['guesses'].append({'name':p['name'],'text':guess})
     d['guesses']=d['guesses'][-12:]
 def relay_tick(r,t):
     d=r['data']
-    if d['stage']=='draw' and (t>=d['deadline'] or d['drawer'] not in r['players'] or all(q['id']==d['drawer'] or q['id'] in d['guessed'] for q in players(r))):relay_reveal(d,t)
+    if d['stage']=='draw' and (t>=d['deadline'] or d['drawer'] not in r['players'] or all(id in d['guessed'] or id not in r['players'] for id in d['relay_eligible'])):relay_reveal(d,t)
     elif d['stage']=='reveal' and t>=d['deadline']:
         d['relay_round']+=1;relay_round(r,t)
 
@@ -178,7 +215,8 @@ def relay_tick(r,t):
 def pulse_start(r,t):
     d=r['data'];schedule=[t+3.5]
     while len(schedule)<16:schedule.append(schedule[-1]+random.choice((1.10,1.28,1.46,1.62)))
-    d.update(schedule=schedule,attempts={p['id']:{} for p in players(r)},last_tap={},feedback={},event=None,notice='Tap when the shrinking ring meets the target. One attempt per beat.')
+    level=difficulty(r,'pulse');window={'easy':[.20,.38],'normal':[.14,.30],'hard':[.10,.22]}[level]
+    d.update(schedule=schedule,attempts={p['id']:{} for p in players(r)},last_tap={},feedback={},event=None,difficulty=level,pulse_window=window,pulse_combos={p['id']:0 for p in players(r)},pulse_bests={p['id']:0 for p in players(r)},notice='Tap when the shrinking ring meets the target. One attempt per beat.')
 def pulse_action(r,p,a,t):
     # Direct button (kind=tap) or any valid board tap.
     if a.get('kind')!='tap' and point(a)[0] is None:return
@@ -188,11 +226,20 @@ def pulse_action(r,p,a,t):
     tried=d['attempts'].setdefault(pid,{})
     if str(i) in tried:return
     d['last_tap'][pid]=t;err=abs(t-d['schedule'][i])
-    pts=10 if err<=.14 else 6 if err<=.30 else 0
-    tried[str(i)]=pts;p['score']+=pts
-    d['feedback'][pid]=event(p,'perfect' if pts==10 else 'good' if pts else 'miss',t,points=pts)
+    perfect,good=d['pulse_window'];pts=10 if err<=perfect else 6 if err<=good else 0
+    tried[str(i)]=pts;combo=(d['pulse_combos'].get(pid,0)+1) if pts else 0
+    d['pulse_combos'][pid]=combo;d['pulse_bests'][pid]=max(combo,d['pulse_bests'].get(pid,0));bonus=min(4,combo//3) if pts else 0
+    p['score']+=pts+bonus
+    d['feedback'][pid]=event(p,'perfect' if pts==10 else 'good' if pts else 'miss',t,points=pts+bonus,combo=combo,offset_ms=round((t-d['schedule'][i])*1000))
+
 def pulse_tick(r,t):
-    if t>r['data']['schedule'][-1]+.85:finish(r,'Pulse challenge complete')
+    d=r['data'];window=d['pulse_window'][1]
+    for p in players(r):
+        tried=d['attempts'].setdefault(p['id'],{})
+        for i,beat in enumerate(d['schedule']):
+            if t<=beat+window:break
+            if str(i) not in tried:tried[str(i)]=0;d['pulse_combos'][p['id']]=0
+    if t>d['schedule'][-1]+.85:finish(r,'Pulse challenge complete')
 
 def start(r):
     t=elapsed(r);fn={'trivia':trivia_start,'mines':mines_start,'relay':relay_start,'pulse':pulse_start}.get(r['mode'])
@@ -207,7 +254,7 @@ def action(r,p,a,t):
 def timeout(r):
     if r['mode']=='mines':mines_finish(r)
     elif r['mode']=='relay':
-        r['data']['stage']='reveal';finish(r,'Relay complete')
+        relay_reveal(r['data'],now());finish(r,'Relay complete')
     elif r['mode']=='trivia':
         trivia_reveal(r,now());finish(r,'Quiz complete')
     else:finish(r,'Pulse challenge complete')
@@ -242,11 +289,17 @@ def public(r,p,d):
     elif mode=='relay':
         d.pop('words',None);d['turn_remaining']=max(0,round(d.pop('deadline')-t,2))
         d['event']=timed_event(d.get('event'),t);d['relay_round']=min(d['relay_total'],d['relay_round']+1)
+        d['relay_hint']=relay_hint(d['word'],d['turn_remaining']) if d.get('relay_hints') and d['stage']=='draw' else ''
+        if r['phase']=='playing':d.pop('relay_gallery',None)
         if pid!=d['drawer'] and d['stage']!='reveal' and r['phase']=='playing':d['word']=''
     elif mode=='pulse':
-        schedule=d.pop('schedule');d.pop('last_tap',None);attempts=d.pop('attempts');feedback=d.pop('feedback');i=next((i for i,b in enumerate(schedule) if t<b+.31),len(schedule)-1)
+        schedule=d.pop('schedule');d.pop('last_tap',None);attempts=d.pop('attempts');feedback=d.pop('feedback');i=next((i for i,b in enumerate(schedule) if t<b+d['pulse_window'][1]),len(schedule)-1)
         d['pulse_remaining']=round(schedule[i]-t,3)
         d['pulse_index']=i+1;d['pulses']=len(schedule);d['pulse_attempted']=str(i) in attempts.get(pid,{})
         d['pulse_feedback']=timed_event(feedback.get(pid),t)
         d['pulse_results']={id:timed_event(e,t) for id,e in feedback.items() if timed_event(e,t)}
+        combos=d.pop('pulse_combos');bests=d.pop('pulse_bests')
+        d['pulse_stats']={id:{'perfect':sum(v==10 for v in tries.values()),'good':sum(v==6 for v in tries.values()),'miss':sum(v==0 for v in tries.values()),'combo':combos.get(id,0),'best':bests.get(id,0),'accuracy':round(sum(tries.values())*10/max(1,len(tries)))} for id,tries in attempts.items()}
+        d['pulse_combo']=combos.get(pid,0);d['pulse_accuracy']=d['pulse_stats'].get(pid,{}).get('accuracy',0)
+        d['pulse_offset_ms']=(d['pulse_feedback'] or {}).get('offset_ms')
     return d

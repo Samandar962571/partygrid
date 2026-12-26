@@ -42,29 +42,35 @@ function card(c,x,y,w,h,obj,on,back){
  if(!back){text(c,rank,x+13,y+13,Math.min(12,h*.13),'#fff8e9');text(c,rank,x+w-13,y+h-11,Math.min(12,h*.13),'#fff8e9')}
 }
 function cards(c,S){
- var d=S.data||{},counts=d.card_counts||{},hand=d.hand||[],turn=d.turn,active=d.active_color,own=turn===S.you,ids=d.order||[],n=ids.length,i,p,k,x,y,obj;
+ var d=S.data||{},counts=d.card_counts||{},hand=d.hand||[],turn=d.turn,active=d.active_color,own=turn===S.you&&d.card_stage!=='between'&&d.card_stage!=='complete',ids=d.order||[],n=ids.length,i,p,k,x,y,obj;
  wood(c);
- rr(c,18,15,924,54,15,'#2c2632','#d9b27c88',1.5);text(c,'COLOR CARDS',480,34,28,'#f9e0b0');text(c,own?'YOUR TURN · MATCH OR DRAW':name(S,turn)+' TO PLAY',480,54,13,own?'#c7f1b8':'#e9ceac');
+ rr(c,18,15,924,54,15,'#2c2632','#d9b27c88',1.5);text(c,'COLOR CARDS  ·  HAND '+(d.card_round||1)+' / '+(d.card_rounds||1),480,34,25,'#f9e0b0');text(c,d.card_stage==='between'?'HAND COMPLETE · NEXT DEAL':own?'YOUR TURN · MATCH OR DRAW':name(S,turn)+' TO PLAY',480,54,13,own?'#c7f1b8':'#e9ceac');
  rr(c,21,87,176,242,18,'#32262c','#caa37a',1.5);text(c,'PLAYERS',109,106,14,'#f7dab3');
- for(i=0;i<n;i++){k=ids[i];p=find(S,k);if(!p)continue;y=126+i*24;if(k===turn)rr(c,30,y-9,158,22,7,'#5d4c38','#bcd49c',1);circle(c,42,y+2,5,p.color||'#ffe6bf');text(c,clipText(p.name,12),52,y+2,12,'#f0e3d4','left');text(c,(counts[k]||0)+' cards',180,y+2,12,'#e7d4b6','right',600)}
+ for(i=0;i<n;i++){k=ids[i];p=find(S,k);if(!p)continue;y=126+i*24;if(k===turn)rr(c,30,y-9,158,22,7,'#5d4c38','#bcd49c',1);circle(c,42,y+2,5,p.color||'#ffe6bf');text(c,clipText(p.name,12),52,y+2,12,'#f0e3d4','left');text(c,(counts[k]||0)+'c'+((d.card_rounds||1)>1?' · '+((d.card_match_points||{})[k]||0)+'W':''),180,y+2,12,'#e7d4b6','right',600)}
  rr(c,220,87,490,242,18,'#2c4440','#a4bea0',2);
  text(c,'DRAW PILE',328,108,13,'#dce9ce');card(c,266,129,100,151,{color:'wild',rank:'wild'},false,true);card(c,274,135,100,151,{color:'wild',rank:'wild'},false,true);
  text(c,'DISCARD',493,108,13,'#dce9ce');if(d.top_card)card(c,445,129,105,151,d.top_card,false,false);
  circle(c,641,170,29,COLORS[active]||'#87929a','#fdf1d2',2);text(c,active?active.toUpperCase():'COLOR',641,215,13,'#f3e6c9');text(c,d.card_direction===-1?'← REVERSE':'→ CLOCKWISE',465,311,13,'#c7e4d3');
  rr(c,728,87,211,242,18,'#32262c','#caa37a',1.5);
- text(c,'TURN TIMER',833,111,15,'#f0d4aa');text(c,Math.ceil(d.card_turn_left||0)+'s',833,151,39,'#f4e9cf');progress(c,753,177,160,d.card_turn_left,15);
+ text(c,'TURN TIMER',833,111,15,'#f0d4aa');text(c,Math.ceil(d.card_turn_left||0)+'s',833,151,39,'#f4e9cf');progress(c,753,177,160,d.card_turn_left,d.card_stage==='between'?3:(d.card_turn_duration||15));
  wrap(c,'Match color or number. Wild changes color.',833,215,185,14,'#e9ddcd',17,500);
- rr(c,782,253,140,62,13,own?'#b1d59a':'#605149',own?'#e9f7cd':'#b6977c',2);text(c,'DRAW ONE',852,283,18,own?'#253428':'#e3d7c6');
+ rr(c,782,253,140,62,13,d.card_draw_allowed?'#b1d59a':'#605149',d.card_draw_allowed?'#e9f7cd':'#b6977c',2);text(c,'DRAW ONE',852,283,18,d.card_draw_allowed?'#253428':'#e3d7c6');
  if(S.display||!hand.length){
   rr(c,23,345,914,170,18,'#33272d','#caa37a',1.5);text(c,'HANDS ARE PRIVATE',480,366,17,'#f3d6ae');
   var step=Math.min(109,860/Math.max(1,n)),sx=(W-step*n)/2;
   for(i=0;i<n;i++){k=ids[i];x=sx+i*step;obj=counts[k]||0;card(c,x+step/2-25,384,50,73,{color:'wild',rank:'wild'},false,true);text(c,obj,x+step/2,445,19,'#ffffff');text(c,clipText(name(S,k),10),x+step/2,475,13,color(S,k));}
  }else{
-  text(c,'YOUR HAND · '+hand.length+' CARD'+(hand.length===1?'':'S')+(hand.length>16?' · more in phone buttons':''),480,337,14,'#fbe9c8');
+  text(c,'YOUR HAND · '+hand.length+' CARDS'+(own?' · '+(d.can_play||[]).length+' PLAYABLE':'')+(hand.length>16?' · more on phone':''),480,337,14,'#fbe9c8');
   for(i=0;i<Math.min(16,hand.length);i++){
    obj=hand[i];x=44+(i%8)*109;y=345+Math.floor(i/8)*94;
-   card(c,x,y,98,83,obj,own&&has(d.can_play,obj.id),false)
+   var playable=own&&has(d.can_play,obj.id);
+   c.save();if(own&&!playable)c.globalAlpha=.58;card(c,x,y,98,83,obj,playable,false);c.restore();
+   if(playable){rr(c,x+24,y+64,50,17,7,'#bff2a2','#edf6c8');text(c,'PLAY',x+49,y+72,10,'#25422c')}
   }
+ }
+ if(d.card_stage==='between'){
+  rr(c,285,188,390,78,16,'#192d2aeb','#d4e8bf',2);
+  text(c,'HAND COMPLETE',480,211,22,'#f9edc9');text(c,'Next deal in '+Math.ceil(d.card_turn_left||0)+'s',480,241,15,'#b5d8b5')
  }
  wrap(c,d.notice||'Match the top card',480,531,880,12,'#efd9bd',14,500)
 }
@@ -72,7 +78,7 @@ var BX=270,BY=84,BS=72,LINES=[],i,j;
 for(i=0;i<5;i++){var a=[],b=[];for(j=0;j<5;j++){a.push(i*5+j);b.push(j*5+i)}LINES.push(a,b)}
 LINES.push([0,6,12,18,24],[4,8,12,16,20]);
 function bingo(c,S){
- var d=S.data||{},board=d.bingo_board||[],called=d.called||[],counts=d.bingo_lines||{},turn=d.turn,own=turn===S.you,priv=board.length===25,i,j,p,x,y,n;
+ var d=S.data||{},board=d.bingo_board||[],called=d.called||[],counts=d.bingo_progress||d.bingo_lines||{},target=d.bingo_target||5,pattern=d.bingo_pattern||'lines',turn=d.turn,own=turn===S.you,priv=board.length===25,i,j,p,x,y,n;
  if(!priv){board=[];for(i=1;i<=25;i++)board.push(i)}
  bg(c,'#193b4a','#294e53');
  text(c,'BINGO 25',480,25,29,'#f1f5dc');text(c,(priv?'YOUR PRIVATE BOARD':'PUBLIC NUMBER CALLS')+'  ·  '+(own?'YOUR TURN':name(S,turn)+' TO CALL'),480,53,14,'#bce5d8');
@@ -84,16 +90,16 @@ function bingo(c,S){
   rr(c,x+2,y+2,68,68,5,marked[i]?'#b6dcbf':'#f5f2e5','#779b9a',1.2);
   text(c,n,x+36,y+36,31,marked[i]?'#315b4d':'#304a57');
   if(marked[i]){line(c,x+13,y+13,x+59,y+59,'#398e659c',2.8);line(c,x+59,y+13,x+13,y+59,'#398e659c',2.8)}
-  if(d.bingo_last===n)rr(c,x+3,y+3,66,66,5,null,'#f3c05a',3);
+  if(priv&&pattern==='corners'&&has([0,4,20,24],i))rr(c,x+3,y+3,66,66,5,null,'#dca96b',3);if(d.bingo_last===n)rr(c,x+3,y+3,66,66,5,null,'#f3c05a',3);
  }
  for(i=0;i<completed.length;i++){var arr=LINES[completed[i]],a=arr[0],b=arr[4];line(c,BX+(a%5+.5)*BS,BY+(Math.floor(a/5)+.5)*BS,BX+(b%5+.5)*BS,BY+(Math.floor(b/5)+.5)*BS,'#197d7980',7)}
- rr(c,23,83,211,210,15,'#172e3c','#7eada9',1.5);text(c,'LINE LEADERS',129,103,15,'#d0e5d8');
+ rr(c,23,83,211,210,15,'#172e3c','#7eada9',1.5);text(c,'PATTERN LEADERS',129,103,15,'#d0e5d8');
  var ps=(S.players||[]).slice().sort(function(a,b){return (counts[b.id]||0)-(counts[a.id]||0)});
- for(i=0;i<ps.length;i++){p=ps[i];y=123+i*20;if(p.id===turn)rr(c,32,y-8,193,20,5,'#416758');circle(c,41,y+2,4,p.color||'#c1e6db');text(c,clipText(p.name,13),51,y+2,12,'#eaf1e0','left');text(c,(counts[p.id]||0)+' / 5',218,y+2,13,'#bce3cd','right')}
- rr(c,23,308,211,135,16,'#1c3743','#8bafac',1.3);text(c,priv?'YOUR LINES':'BINGO GOAL',129,330,13,'#d4e7de');text(c,priv?completed.length+' / 5':'5 LINES',129,366,27,'#e5f4c9');
- wrap(c,'Rows, columns and diagonals count.',129,409,180,13,'#d1e0d8',16,500);
- rr(c,726,83,211,167,16,'#172e3c','#7eada9',1.5);text(c,'LAST CALL',832,106,15,'#d4e8df');circle(c,832,167,42,'#dcbf71','#fbe7b0',2);text(c,d.bingo_last||'–',832,167,34,'#324a50');text(c,(d.bingo_count||0)+' / 25 called',832,229,14,'#e0ecda');
- rr(c,726,263,211,180,16,'#1b3441','#89aaa8',1.5);text(c,'TURN TIMER',832,286,14,'#d2e3d8');text(c,Math.ceil(d.bingo_turn_left||0)+'s',832,327,34,'#f4e6c4');progress(c,754,350,156,d.bingo_turn_left,13);wrap(c,'Choose an uncalled number on your board.',832,397,182,14,'#e0ece4',18,500);
+ for(i=0;i<ps.length;i++){p=ps[i];y=123+i*20;if(p.id===turn)rr(c,32,y-8,193,20,5,'#416758');circle(c,41,y+2,4,p.color||'#c1e6db');text(c,clipText(p.name,13),51,y+2,12,'#eaf1e0','left');text(c,(counts[p.id]||0)+' / '+target,218,y+2,13,'#bce3cd','right')}
+ rr(c,23,308,211,135,16,'#1c3743','#8bafac',1.3);text(c,priv?'YOUR PROGRESS':'BINGO GOAL',129,330,13,'#d4e7de');text(c,priv?(counts[S.you]||0)+' / '+target:target+(pattern==='full-house'?' CELLS':pattern==='corners'?' CORNERS':' LINES'),129,366,25,'#e5f4c9');
+ wrap(c,pattern==='corners'?'Mark four highlighted corners.':pattern==='full-house'?'Cover every square.':'Rows, columns and diagonals count.',129,409,180,13,'#d1e0d8',16,500);
+ rr(c,726,83,211,167,16,'#172e3c','#7eada9',1.5);text(c,'LAST CALL',832,106,15,'#d4e8df');circle(c,832,167,42,'#dcbf71','#fbe7b0',2);text(c,d.bingo_last||'–',832,167,34,'#324a50');text(c,d.bingo_last_caller?clipText(name(S,d.bingo_last_caller),14)+' called it':'No calls yet',832,218,12,'#e0ecda');text(c,(d.bingo_count||0)+' / 25 called',832,237,13,'#e0ecda');
+ rr(c,726,263,211,180,16,'#1b3441','#89aaa8',1.5);text(c,'TURN TIMER',832,286,14,'#d2e3d8');text(c,Math.ceil(d.bingo_turn_left||0)+'s',832,327,34,'#f4e6c4');progress(c,754,350,156,d.bingo_turn_left,13);wrap(c, (d.bingo_recent||[]).length?'Recent: '+d.bingo_recent.join(' · '):'Choose an uncalled number on your board.',832,397,182,13,'#e0ece4',18,500);
  rr(c,141,473,678,46,12,'#1c3940','#90b2ae',1);wrap(c,d.notice||'Complete five lines first.',480,496,640,17,'#e3f0df',19)
 }
 var LX=270,LY=54,LS=28,GOAL=56;
@@ -110,7 +116,7 @@ function pawn(c,x,y,col,n,label,active){
 function ludo(c,S){
  var d=S.data||{},seats=d.ludo_seats||{},pawns=d.ludo_pawns||{},turn=d.turn,home=d.ludo_home||{},roll=d.ludo_roll||0,own=turn===S.you,i,j,k,px,py,n,seat,p,pt,col,active,x,y;
  bg(c,'#253b51','#284245');
- text(c,'LUDO LANE',480,25,29,'#f7ebca');rr(c,LX-8,LY-8,436,436,13,'#eedcc4','#bbae91',2);
+ text(c,d.ludo_quick?'LUDO LANE · QUICK':d.ludo_team_mode?'LUDO LANE · TEAMS':'LUDO LANE',480,25,27,'#f7ebca');rr(c,LX-8,LY-8,436,436,13,'#eedcc4','#bbae91',2);
  fill(c,LX,LY,420,420,'#f6f0de');
  var corners=[[0,0],[9,0],[9,9],[0,9]];
  for(i=0;i<4;i++){
@@ -125,13 +131,20 @@ function ludo(c,S){
  for(k in pawns)if(Object.prototype.hasOwnProperty.call(pawns,k)){
   seat=seats[k];if(typeof seat!=='number')continue;if(!find(S,k))continue;
   for(i=0;i<pawns[k].length;i++){
-   n=pawns[k][i];if(n===GOAL)continue;pt=lpos(seat,n,i);var key=pt[0]+','+pt[1];
+   n=pawns[k][i];var mv=d.ludo_event;if(n===GOAL&&!(mv&&mv.kind==='move'&&mv.player===k&&mv.pawn===i&&mv.age<.55))continue;pt=lpos(seat,n,i);var key=pt[0]+','+pt[1];
    var tok={id:k,seat:seat,num:i,n:n,pt:pt};tokens.push(tok);if(!groups[key])groups[key]=[];groups[key].push(tok)
   }
  }
  for(i=0;i<tokens.length;i++){
   var o=tokens[i],key2=o.pt[0]+','+o.pt[1],group=groups[key2],idx=group.indexOf(o),off=group.length>1?7:0;
   px=LX+o.pt[0]*LS+Math.cos(idx*TAU/Math.max(group.length,1))*off;py=LY+o.pt[1]*LS+Math.sin(idx*TAU/Math.max(group.length,1))*off;
+  var mv=d.ludo_event;
+  if(mv&&mv.kind==='move'&&mv.player===o.id&&mv.pawn===o.num&&mv.age<.55){
+   var f=Math.max(0,Math.min(1,mv.age/.55)),a,b,h;
+   if(mv.old<0){a=lpos(o.seat,mv.old,o.num);b=lpos(o.seat,mv.new,o.num);h=f}
+   else{var z=mv.old+(mv.new-mv.old)*f,lo=Math.floor(z);a=lpos(o.seat,lo,o.num);b=lpos(o.seat,Math.min(mv.new,lo+1),o.num);h=z-lo}
+   px=LX+(a[0]+(b[0]-a[0])*h)*LS;py=LY+(a[1]+(b[1]-a[1])*h)*LS-8*Math.sin(f*Math.PI);
+  }
   active=d.ludo_phase==='move'&&o.id===turn&&((o.n<0&&roll===6)||(o.n>=0&&o.n<GOAL&&o.n+roll<=GOAL));
   pawn(c,px,py,SEAT[o.seat],o.n,o.num+1,active)
  }
@@ -140,11 +153,11 @@ function ludo(c,S){
  for(i=0;i<ps.length;i++){
   p=ps[i];seat=seats[p.id];if(typeof seat!=='number')continue;
   rr(c,35,yy,189,45,9,p.id===turn?'#436051':'#273b4e',SEAT[seat],p.id===turn?2:1);
-  circle(c,51,yy+22,8,SEAT[seat]);text(c,clipText(p.name,12),65,yy+13,13,'#f4f1e2','left');text(c,(home[p.id]||0)+' / 4 HOME',65,yy+31,12,'#cce2cc','left',600);yy+=49
+  circle(c,51,yy+22,8,SEAT[seat]);text(c,clipText(p.name,12),65,yy+13,13,'#f4f1e2','left');text(c,(home[p.id]||0)+' / '+(d.ludo_target||4)+' HOME',65,yy+31,12,'#cce2cc','left',600);yy+=49
  }
- rr(c,24,334,212,140,15,'#203649','#a5b7a6',1.2);text(c,'QUICK RULES',130,353,14,'#e7e1c7');wrap(c,'6 enters a pawn and earns another roll. Stars are safe. Exact roll to finish.',130,407,190,14,'#dbe9dc',19,500);
+ rr(c,24,334,212,140,15,'#203649','#a5b7a6',1.2);text(c,'QUICK RULES',130,353,14,'#e7e1c7');wrap(c,d.ludo_team_mode?'6 enters a pawn. Teammates cannot capture each other. Both partners finish to win.':'6 enters a pawn and earns another roll. Stars are safe. Exact roll to finish.',130,407,190,13,'#dbe9dc',18,500);
  rr(c,720,69,217,260,15,'#1f3445','#9cb8aa',1.4);text(c,own?'YOUR TURN':clipText(name(S,turn),13)+' TO PLAY',829,94,17,'#e4f0d0');
- dice(c,796,125,d.ludo_roll||d.ludo_last_roll||0);
+ var ev=d.ludo_event,face=d.ludo_roll||d.ludo_last_roll||0;if(ev&&ev.kind==='roll'&&ev.age<.32)face=1+Math.floor(ev.age*48)%6;dice(c,796,125,face);
  text(c,roll?'ROLLED '+roll:'ROLL THE DICE',829,215,15,'#f4e4b5');text(c,Math.ceil(d.ludo_turn_left||0)+' seconds',829,251,18,'#e2e9d3');progress(c,750,278,160,d.ludo_turn_left,15);
  rr(c,728,351,194,67,15,d.ludo_phase==='roll'?'#bfd7aa':'#43565e',d.ludo_phase==='roll'?'#f5f6ce':'#a4b7ae',2);
  text(c,d.ludo_phase==='roll'?'ROLL':'SELECT PAWN',825,382,20,d.ludo_phase==='roll'?'#273b42':'#f5efcd');
@@ -152,8 +165,8 @@ function ludo(c,S){
  rr(c,150,485,660,39,11,'#1b3143','#90aca8',1);wrap(c,d.notice||'Your turn',480,505,630,15,'#e8f0df',17)
 }
 function hint(S){
- var d=S.data||{};if(S.mode==='cards')return d.turn===S.you?'Your turn · Match color or number, or draw one.':name(S,d.turn)+' to play · Your cards stay private.';
- if(S.mode==='bingo')return d.turn===S.you?'Your turn · Call a number from your own board.':name(S,d.turn)+' to call · Five lines wins.';
+ var d=S.data||{};if(S.mode==='cards')return d.card_stage==='between'?'Hand complete · next deal soon.':d.turn===S.you?'Your turn · Match color or number, or draw one.':name(S,d.turn)+' to play · Your cards stay private.';
+ if(S.mode==='bingo')return d.turn===S.you?'Your turn · Call a number from your own board.':name(S,d.turn)+' to call · Complete '+(d.bingo_target||5)+' pattern marks.';
  if(S.mode==='ludo')return d.turn===S.you?(d.ludo_phase==='roll'?'Your turn · Roll the dice.':'Choose a highlighted pawn.'):(name(S,d.turn)+' to play.');
  return '';
 }

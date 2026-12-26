@@ -48,7 +48,7 @@ def start(r):
         d.update(cx=480,cy=270,radius=245 if m=='wide' else 235,elapsed=0.,bursts=[],charges=[],charge_clock=7.,charge_seq=0,map=m)
         for i,p in enumerate(ps):
             a=i*2*pi/len(ps)-pi/2
-            p.update(x=480+155*cos(a),y=270+155*sin(a),party_vx=0.,party_vy=0.,party_cd=0.,party_fx=0.,party_fy=1.,party_dash_left=0.,party_boost=False,party_pop=0.,party_hit=0.,party_move=False,score=0,alive=True,finished=False)
+            p.update(x=480+155*cos(a),y=270+155*sin(a),party_vx=0.,party_vy=0.,party_cd=0.,party_fx=0.,party_fy=1.,party_dash_left=0.,party_boost=False,party_pop=0.,party_hit=0.,party_move=False,party_dodge=0.,party_dodge_cd=0.,score=0,alive=True,finished=False)
         _charge_star(r);_charge_star(r)
     elif mode=='trails':
         cols,rows=48,27
@@ -56,7 +56,7 @@ def start(r):
         starts=[(6,5,1,0),(41,21,-1,0),(41,5,-1,0),(6,21,1,0),(17,4,0,1),(30,22,0,-1),(30,4,0,1),(17,22,0,-1)]
         if m=='random':m=choice(['classic','pillars','cross'])
         if m not in ('classic','pillars','cross'):m='classic'
-        d.update(cols=cols,rows=rows,grid=[None]*(cols*rows),acc=0.,steps=0,elapsed=0.,bursts=[],map=m)
+        d.update(cols=cols,rows=rows,grid=[None]*(cols*rows),acc=0.,steps=0,elapsed=0.,bursts=[],map=m,trail_items=[],inset=0,trail_sequence=0)
         obstacles=[]
         if m=='pillars':
             for bx,by in [(13,10),(34,10),(13,17),(34,17)]:
@@ -67,8 +67,9 @@ def start(r):
         for x,y in obstacles:d['grid'][y*cols+x]='#8b9cae'
 
         for i,p in enumerate(ps):
-            gx,gy,dx,dy=starts[i];p.update(x=gx*20+10,y=gy*20+10,gx=gx,gy=gy,trail_dx=dx,trail_dy=dy,party_cd=0.,trail_hop=False,party_pop=0.,score=0,alive=True,finished=False)
+            gx,gy,dx,dy=starts[i];p.update(x=gx*20+10,y=gy*20+10,gx=gx,gy=gy,trail_dx=dx,trail_dy=dy,party_cd=0.,trail_hop=False,trail_shield=False,party_pop=0.,score=0,alive=True,finished=False)
             d['grid'][gy*cols+gx]=p['color']
+        _trail_pickups(d)
     elif mode=='gems':
         # A series of offset walls makes genuine maze passages with wide gaps for touch controls.
         walls=[
@@ -97,10 +98,19 @@ def start(r):
             x,y=starts[i]
             if variant&1:x=W-x
             if variant&2:y=H-y
-            p.update(x=x,y=y,party_cd=0.,party_dash_left=0.,party_fx=1. if i%2==0 else -1.,party_fy=0.,party_dash_dx=0.,party_dash_dy=0.,party_pop=0.,party_move=False,score=0,alive=True,finished=False)
+            p.update(x=x,y=y,party_cd=0.,party_dash_left=0.,party_fx=1. if i%2==0 else -1.,party_fy=0.,party_dash_dx=0.,party_dash_dy=0.,party_pop=0.,party_move=False,gem_combo=0,gem_combo_until=0.,score=0,alive=True,finished=False)
         # A deterministic seed stored in the state lets spawn behavior remain reproducible.
         d['rng']=secrets.randbits(32)
         for _ in range(18):_spawn_gem(r)
+
+def _trail_pickups(d):
+    # Deterministic, bounded public collectables; never appear on occupied cells.
+    rng=Random(157*d['trail_sequence']+97);d['trail_sequence']+=1
+    inset=d['inset']
+    cells=[i for i,v in enumerate(d['grid']) if v is None and inset+2<=i%d['cols']<d['cols']-inset-2 and inset+2<=i//d['cols']<d['rows']-inset-2]
+    if cells:
+        for i in rng.sample(cells,min(3,len(cells))):
+            d['trail_items'].append(dict(cell=i,kind='shield' if len(d['trail_items'])%2==0 else 'boost'))
 
 def _charge_star(r):
     d=r['data'];ps=_ps(r);seq=d['charge_seq'];d['charge_seq']=seq+1
@@ -155,7 +165,7 @@ def tick(r,dt,t):
         lost=[]
         for p in ps:
             if not p['alive']:continue
-            p['party_cd']=max(0,p['party_cd']-dt);p['party_pop']=max(0,p['party_pop']-dt);p['party_hit']=max(0,p['party_hit']-dt)
+            p['party_cd']=max(0,p['party_cd']-dt);p['party_pop']=max(0,p['party_pop']-dt);p['party_hit']=max(0,p['party_hit']-dt);p['party_dodge']=max(0,p['party_dodge']-dt);p['party_dodge_cd']=max(0,p['party_dodge_cd']-dt)
             dx,dy=_movement(p);p['party_move']=hypot(dx,dy)>.1
             if p['party_move']:p['party_fx'],p['party_fy']=dx,dy
             p['x']+=(dx*155+p['party_vx'])*dt;p['y']+=(dy*155+p['party_vy'])*dt
@@ -187,6 +197,8 @@ def tick(r,dt,t):
         _survivors(r)
     elif r['mode']=='trails':
         d['elapsed']+=dt;d['acc']+=dt;_decay(d,dt)
+        d['inset']=max(0,min(4,int((d['elapsed']-26)//8)))
+        if not d['trail_items'] and d['steps']%17==0:_trail_pickups(d)
         for p in ps:
             p['party_cd']=max(0,p['party_cd']-dt);p['party_pop']=max(0,p['party_pop']-dt)
         # Gradually faster; tick accumulator preserves equal speeds under differing server rates.
@@ -205,13 +217,27 @@ def tick(r,dt,t):
                 targets[p['id']]=(p['gx']+step*p['trail_dx'],p['gy']+step*p['trail_dy'])
             for p in active:
                 x,y=targets[p['id']]
-                hit=not(0<=x<d['cols'] and 0<=y<d['rows']) or (0<=x<d['cols'] and 0<=y<d['rows'] and d['grid'][y*d['cols']+x] is not None)
-                hit=hit or sum(xy==(x,y) for xy in targets.values())>1
+                inset=d['inset']
+                inside=inset<=x<d['cols']-inset and inset<=y<d['rows']-inset
+                cell=d['grid'][y*d['cols']+x] if inside else None
+                simultaneous=sum(xy==(x,y) for xy in targets.values())>1
+                hit=not inside or simultaneous or cell is not None
+                # Shield absorbs a single trail crossing, never a wall/head-on crash.
+                if inside and not simultaneous and cell not in (None,'#8b9cae') and p.get('trail_shield'):
+                    p['trail_shield']=False;hit=False
+                    _fx(d,p['x'],p['y'],'#87f9ff','shield',.55)
                 if hit:
                     p['alive']=False;p['finished']=True;_fx(d,p['x'],p['y'],p['color'],'out',.85)
                 else:p['gx'],p['gy']=x,y;p['x']=x*20+10;p['y']=y*20+10;p['score']+=1
             for p in active:
-                if p['alive']:d['grid'][p['gy']*d['cols']+p['gx']]=p['color']
+                if p['alive']:
+                    i=p['gy']*d['cols']+p['gx'];d['grid'][i]=p['color']
+                    item=next((q for q in d['trail_items'] if q['cell']==i),None)
+                    if item:
+                        d['trail_items'].remove(item)
+                        if item['kind']=='shield':p['trail_shield']=True
+                        else:p['party_cd']=0.;p['trail_hop']=True
+                        _fx(d,p['x'],p['y'],'#88ebff' if item['kind']=='shield' else '#ffdd78','charge',.5)
             _survivors(r)
     elif r['mode']=='gems':
         d['elapsed']+=dt;d['spawn']+=dt;d['jackpot_clock']-=dt;_decay(d,dt)
@@ -223,6 +249,8 @@ def tick(r,dt,t):
             _spawn_gem(r,True);d['jackpot_clock']=13.
         for p in ps:
             p['party_cd']=max(0,p['party_cd']-dt);p['party_dash_left']=max(0,p['party_dash_left']-dt);p['party_pop']=max(0,p['party_pop']-dt)
+            p['gem_combo_until']=max(0,p['gem_combo_until']-dt)
+            if not p['gem_combo_until']:p['gem_combo']=0
             dx,dy=_movement(p);p['party_move']=hypot(dx,dy)>.1 or p['party_dash_left']>0
             if hypot(dx,dy)>.1:p['party_fx'],p['party_fy']=dx,dy
             if p['party_dash_left']>0:
@@ -241,14 +269,23 @@ def tick(r,dt,t):
             if candidates:
                 n,_,p=min(candidates,key=lambda x:(x[0],x[1]))
                 if n<25:
-                    d['gems'].remove(g);p['score']+=g['value']
-                    p['party_pop']=.24;_fx(d,g['x'],g['y'],p['color'],'gem',.65,value=g['value'])
+                    d['gems'].remove(g);p['gem_combo']+=1;p['gem_combo_until']=4.5
+                    value=g['value']+(1 if p['gem_combo']%3==0 else 0);p['score']+=value
+                    p['party_pop']=.24;_fx(d,g['x'],g['y'],p['color'],'gem',.65,value=value)
         if d['spawn']>.40 and sum('ttl' not in g for g in d['gems'])<18:
             d['spawn']=0.;_spawn_gem(r)
 
 def action(r,p,a,t):
     if r['phase']!='playing' or not p.get('alive',True):return
     d=r['data'];mode=r['mode']
+    if mode=='clash' and a.get('kind')=='dodge':
+        if p['party_dodge_cd']>0:return
+        dx,dy=_movement(p)
+        if hypot(dx,dy)<.1:dx,dy=p['party_fx'],p['party_fy']
+        p['party_dodge']=.38;p['party_dodge_cd']=3.2
+        p['party_vx']+=dx*235;p['party_vy']+=dy*235
+        _fx(d,p['x'],p['y'],p['color'],'dash',.38)
+        return
     if mode=='clash' and p.get('party_cd',0)<=0:
         charged=p['party_boost'];p['party_boost']=False
         p['party_cd']=1.45;p['party_pop']=.27
@@ -256,7 +293,7 @@ def action(r,p,a,t):
         _fx(d,p['x'],p['y'],'#ffdc72' if charged else p['color'],'bump',.38,radius=radius)
         # Stylized toy-like air pulse. No real-world combat mechanics.
         for q in _ps(r):
-            if q is p or not q['alive'] or _team(r,p,q):continue
+            if q is p or not q['alive'] or _team(r,p,q) or q.get('party_dodge',0)>0:continue
             x=q['x']-p['x'];y=q['y']-p['y'];n=hypot(x,y)
             if n<radius:
                 if n<.01:x,y,n=1,0,1
