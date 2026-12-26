@@ -26,3 +26,5 @@ Without the optional online/Node test dependencies, their pytest checks report e
 An optional actual WASM + direct WebRTC loopback test is included at tests/checks/check_wasm_p2p.cjs. Install the additional test-only packages with npm install --no-save pyodide@0.27.7 werift and run node tests/checks/check_wasm_p2p.cjs from the repository root, after building the archive. The production browser local transport is tested with actual WebRTC data channels bound to loopback; no real phone/TV hardware is simulated by that test.
 
 V13 adds per-family game mechanics and options regression files (`test_v13_*.py`), mode-specific host option validation and a max-player selected-map/options smoke test; `test_v13_juice.js` checks bounded client feedback. Mobile Chromium additionally checks Advanced Pulse options, private Trivia lifeline, actual hidden controls and stale viewport Sky Stack. No physical device FPS claim.
+
+V14 adds 32 reference-led visual renderers and `test_v14_visual.js` registry + reversible paper input geometry checks. The Chromium smoke tests the paper mapping with a real drawing action, and retains V13 mobile/transport checks.

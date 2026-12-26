@@ -410,3 +410,6 @@ body.playing.touch-device #game{height:var(--pg-vh,100vh);max-height:100vh;min-h
 body.playing #game #movement[hidden],body.playing #game #movement [hidden],body.playing #game #board[hidden],body.playing #game #controllercard[hidden]{display:none!important}
 /* Keep the fullscreen prompt from covering in-canvas HUDs in landscape. The icon remains available in the game bar. */
 @media(orientation:landscape) and (max-height:620px){body.playing.touch-device #game #fullscreen-nudge{top:8px;left:auto;right:8px;transform:none;font-size:10px;min-height:24px;padding:2px 7px;opacity:.88}}
+/* V14 creative mode toolbar: purple studio, actual browser buttons kept accessible. */
+body.playing #game[data-mode="draw"] #interactive,body.playing #game[data-mode="relay"] #interactive{background:#30265b;border-radius:10px;padding:4px 6px}
+body.playing #game[data-mode="draw"] #interactive button,body.playing #game[data-mode="relay"] #interactive button{background:#473c72;color:#fff4dd;border-color:#9389bd}
