@@ -1,0 +1,7 @@
+# Optional Render Blueprint. A single free hobby web service.
+services:
+  - type: web
+    name: partygrid-dimensions
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
