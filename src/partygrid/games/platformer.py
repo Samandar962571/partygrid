@@ -51,7 +51,7 @@ def tag_map(name,t):
     }
     vx,vy,vw,va,vperiod=vertical[name]
     platforms.append(pt(vx,vy,vw,'lift',id='vertical',base_y=vy,amp=va,period=vperiod,axis='y'))
-    springs={'garden':[(300,505),(660,505)],'cloud':[(225,505),(735,505)],'candy':[(480,505)]}.get(name,[])
+    springs={'classic':[(300,505),(660,505)],'garden':[(300,505),(660,505)],'cloud':[(225,505),(735,505)],'candy':[(480,505)]}.get(name,[])
     pads=[dict(x=x,y=y,kind='spring') for x,y in springs]
     if name=='neon':pads.extend([dict(x=160,y=505,kind='boost'),dict(x=800,y=505,kind='boost')])
     return platforms,pads
@@ -59,13 +59,13 @@ def setup_tag_map(r,name,t,respawn=False):
     d=r['data'];platforms,pads=tag_map(name,t)
     d.update(map=name,map_title=TAG_TITLES[name],platforms=platforms,pads=pads,started=t,pickups=[],next_pickup=t+3.5,
              gravity=1240 if name=='moon' else 1430 if name=='cloud' else 1580,
-             traction=.42 if name=='ice' else 1.)
+             traction=.42 if name=='ice' else 1.,portals=[dict(x=130,y=488),dict(x=830,y=488)] if name=='neon' else [])
     if respawn:
         alive=[p for p in players(r) if p['alive']]
         # Spawn alternating sides on floor then spread onto accessible lower platforms.
         spots=[(112,488),(848,488)]
         for b in platforms[1:]:spots.append((b['x']+b['w']/2,b['y']-R))
-        for i,p in enumerate(alive):spawn(p,*spots[i%len(spots)],t);p.update(speed_until=0,spring_ready=0,boost_ready=0)
+        for i,p in enumerate(alive):spawn(p,*spots[i%len(spots)],t);p.update(speed_until=0,spring_ready=0,boost_ready=0,_portal_ready=0,_wall_jump_ready=0)
 def start_tag(r,t):
     d=r['data'];ps=players(r)
     conf=r.get('game_config',{}).get('tag',{})
@@ -131,7 +131,13 @@ def update_platforms(d,t):
             delta[b['id']]=(0.,b['y']-old)
     return delta
 def jump(r,p,t):
-    if p['jumps_left']<=0:return
+    if p['jumps_left']<=0:
+        # Cartoon wall rebound: a limited once-per-wall-contact rescue, not an extra free jump.
+        side=1 if p['x']<=R+2 else -1 if p['x']>=W-R-2 else 0
+        if r.get('mode')=='tag' and not p.get('grounded') and side and t>=p.get('_wall_jump_ready',0):
+            p.update(vx=side*285,vy=-535,facing=side,x=clamp(p['x']+side*6,R,W-R),_wall_jump_ready=t+1.1)
+            event(r['data'],t,'wall',p['x'],p['y'],p['color'])
+        return
     p['vy']=-635 if p['jumps_left']==2 else -590;p['jumps_left']-=1;p['grounded']=False;p['ground_id']=''
     event(r['data'],t,'jump',p['x'],p['y']+R,p['color'])
 def dash(r,p,t):
@@ -196,6 +202,13 @@ def step(r,p,dt,t,delta,race=False):
                     event(d,t,'pickup',pad['x'],pad['y']-8,p['color'],'BOUNCE')
                 elif pad['kind']=='boost' and t>=p.get('boost_ready',0):
                     p['speed_until']=t+3;p['boost_ready']=t+4
+    if not race and t>=p.get('_portal_ready',0) and p.get('grounded'):
+        portals=d.get('portals',[])
+        if len(portals)==2:
+            for i,q in enumerate(portals):
+                if math.hypot(p['x']-q['x'],p['y']-q['y'])<27:
+                    dest=portals[1-i];p.update(x=dest['x'],y=dest['y'],vx=0.,_portal_ready=t+2.5)
+                    event(d,t,'portal',p['x'],p['y'],p['color']);break
     if p['y']>H+55:
         if race:
             b=next((v for v in plats if v.get('cp')==p.get('checkpoint',0)),plats[0]);p.update(x=b['x']+24,y=b['y']-R,vx=0.,vy=0.,grounded=True,jumps_left=2,ground_id=b['id']);event(d,t,'land',p['x'],p['y']+R,p['color'])

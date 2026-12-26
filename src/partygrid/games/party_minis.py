@@ -12,9 +12,29 @@ MODES={
  'memory':('Memory Duel',110,2,8,'Take turns flipping cards; match the cute symbols and collect pairs.','tap',True),
 }
 
-CONTROLLER_KEYS=('peek_card','peek_available','theme','reveals','tempo')
+CONTROLLER_KEYS=('peek_card','peek_available','theme','reveals','tempo','memory_grid','memory_turn_seconds','memory_pairs_total','tile_radius','traffic','traffic_zones','traffic_red','scans_remaining')
 
 def _ps(r):return list(r['players'].values())
+def _cfg(r):return r.get('game_config',{}).get(r['mode'],{})
+def _option(r,key,allowed,default):
+    value=_cfg(r).get(key,default)
+    return value if value in allowed else default
+def _blocked(x,y,walls,radius=16):
+    return any(hypot(x-_clamp(x,b['x'],b['x']+b['w']),y-_clamp(y,b['y'],b['y']+b['h']))<radius for b in (walls or []))
+
+def _delivery_layout(theme):
+    # All routes have a clear 100+px gap in each wall; the bot uses the same gaps.
+    gaps={'downtown':(303,237),'village':(214,342),'harbour':(377,196)}[theme]
+    walls=[]
+    for x,gap in zip((337,595),gaps):
+        for y,h in ((85,gap-51-85),(gap+51,488-gap-51)):
+            if h>0:walls.append(dict(x=x,y=y,w=28,h=h))
+    zones=[dict(x=x-25,y=gap-48,w=78,h=96) for x,gap in zip((337,595),gaps)]
+    return walls,[(337,365,gaps[0]),(595,623,gaps[1])],zones
+
+def _memory_geo(d):
+    return (248,69,116,113,104,101,4) if d.get('memory_grid',4)==4 else (243,68,79,76,71,68,6)
+
 def _end(r,msg):r.update(phase='results',message=msg,until=0)
 def _clamp(v,a,b):return max(a,min(b,v))
 def _dist(a,b):return hypot(a['x']-b['x'],a['y']-b['y'])
@@ -46,26 +66,30 @@ def start(r):
     for p in ps:_player_defaults(p)
     if mode=='prop':
         ids=[p['id'] for p in ps];_rng(d).shuffle(ids)
-        d.update(order=ids,round=0,target=len(ps),stage=0,timer=0.,hiders={},props=[],searched=[],found=[])
+        d.update(order=ids,round=0,target=len(ps),stage=0,timer=0.,hiders={},props=[],searched=[],found=[],hide_seconds=_option(r,'hide_seconds',(4,4.5,6,8),4.5),scan_limit=_option(r,'scans',(0,10,16,24),0),decoy_enabled=_cfg(r).get('decoys',True) is not False)
         _next_prop(r)
     elif mode=='freeze':
         ids=[p['id'] for p in ps];_rng(d).shuffle(ids)
-        d.update(order=ids,round=0,target=len(ps),timer=0.,tagger='',freeze_round=0)
+        d.update(order=ids,round=0,target=len(ps),timer=0.,tagger='',freeze_round=0,theme=_option(r,'map',('rink','pond','glacier','frost','crystal'),'rink'))
         _next_freeze(r)
     elif mode=='delivery':
+        theme=_option(r,'map',('downtown','village','harbour'),'downtown');walls,corridors,zones=_delivery_layout(theme)
         d.update(depots=[dict(x=127,y=134,key=0),dict(x=127,y=430,key=1),dict(x=830,y=134,key=2),dict(x=830,y=430,key=3)],
                  destinations=[dict(x=830,y=430,key=0),dict(x=830,y=134,key=1),dict(x=127,y=430,key=2),dict(x=127,y=134,key=3)],
-                 walls=[dict(x=337,y=106,w=28,h=158),dict(x=337,y=350,w=28,h=100),dict(x=595,y=90,w=28,h=105),dict(x=595,y=280,w=28,h=190)],delivered=0,elapsed=0.)
+                 walls=walls,delivery_corridors=corridors,theme=theme,traffic=_option(r,'traffic',('low','normal','high'),'normal'),traffic_zones=zones,traffic_red=False,delivered=0,elapsed=0.)
         for i,p in enumerate(ps):
             p.update(x=420+(i%2)*115,y=110+(i//2)*115,delivery_target=(i+d['seed'])%4,delivery_has=False,delivery_combo=0,delivery_count=0,parcel_kind='standard',parcel_timer=0.,parcel_fragile=True)
     elif mode=='musical':
         tiles=[dict(id=y*5+x,x=100+x*192,y=129+y*152) for y in range(3) for x in range(5)]
-        d.update(tiles=tiles,safe=[],claimed={},round=1,target=8,stage=0,timer=3.2,beat=0.,tempo=112)
+        tempo=_option(r,'tempo',(92,112,132),112)
+        d.update(tiles=tiles,safe=[],claimed={},round=1,target=8,stage=0,timer=3.2,beat=0.,tempo=tempo,tile_radius=58,theme=_option(r,'theme',('disco','festival'),'disco'))
         for i,p in enumerate(ps):p.update(x=120+(i%4)*240,y=175+(i//4)*200,v7_streak=0,v7_claimed=False)
     elif mode=='memory':
-        ids=[p['id'] for p in ps];cards=list(range(8))*2;_rng(d).shuffle(cards);_rng(d).shuffle(ids)
-        d.update(cards=cards,open=[],matched={},order=ids,turn=ids[0],timer=9.,resolve=0.,notice='Flip two cards.',pairs=0,last_match=False,peek={},peek_used=[])
-        for p in ps:p.update(x=0,y=0)
+        ids=[p['id'] for p in ps];grid=_option(r,'grid',(4,6),4);turn_seconds=_option(r,'turn_seconds',(6,9,12),9);pairs=grid*grid//2
+        cards=list(range(pairs))*2;_rng(d).shuffle(cards);_rng(d).shuffle(ids)
+        d.update(cards=cards,open=[],matched={},order=ids,turn=ids[0],timer=float(turn_seconds),resolve=0.,notice='Flip two cards.',pairs=0,last_match=False,peek={},peek_used=[],memory_grid=grid,memory_turn_seconds=turn_seconds,memory_pairs_total=pairs,theme=_option(r,'theme',('animals','space','food'),'animals'))
+        for p in ps:p.update(x=0,y=0,memory_streak=0)
+        if grid==6 and 'until' in r:r['until']+=70
 
 def _next_prop(r):
     d=r['data'];ps=_ps(r);d['round']+=1
@@ -75,7 +99,8 @@ def _next_prop(r):
     hunter=ids[(d['round']-1)%len(ids)];rng=_rng(d)
     props=[dict(id=y*6+x,x=80+x*160,y=122+y*115,kind=rng.randrange(6)) for y in range(4) for x in range(6)]
     available=list(range(24));rng.shuffle(available)
-    d.update(stage=0,timer=4.5,holder=hunter,hiders={},props=props,searched=[],found=[],bursts=[],decoys=[],reveals=[],theme=['toy room','garden','candy shop'][(d['round']-1)%3])
+    theme=_option(r,'map',('toy_room','kitchen','garage','garden','candy'),'classic');theme=theme.replace('_',' ') if theme!='classic' else ['toy room','kitchen','garage'][(d['round']-1)%3]
+    d.update(stage=0,timer=d['hide_seconds'],holder=hunter,hiders={},props=props,searched=[],found=[],bursts=[],decoys=[],reveals=[],hidden_moves={},scans_remaining=d['scan_limit'] if d['scan_limit'] else None,theme=theme)
     for p in ps:
         _player_defaults(p);p['prop_swaps']=3
         if p['id']==hunter:p.update(x=480,y=270,role='Scanner')
@@ -86,7 +111,7 @@ def _next_prop(r):
 def _finish_prop(r):
     d=r['data']
     for p in _ps(r):
-        if p['id'] in d['hiders']:p['score']+=3
+        if p['id'] in d['hiders']:p['score']+=3+min(2,d.get('hidden_moves',{}).get(p['id'],0))
     # Only once scanning ends may surviving disguise slots become public.
     d.update(reveals=list(d['hiders'].values()),stage=2,timer=2.0,decoys=[])
 
@@ -105,7 +130,8 @@ def _prop_shift(r,p,random_step=False):
             d['hiders'][p['id']]=i;p['v7_cd']=.3 if d['stage']==0 else 4.
             if d['stage']==1:
                 p['prop_swaps']-=1
-                if loc not in d['decoys']:d['decoys'].append(loc)
+                d['hidden_moves'][p['id']]=d['hidden_moves'].get(p['id'],0)+1
+                if d['decoy_enabled'] and loc not in d['decoys']:d['decoys'].append(loc)
                 d['decoys']=[q for q in d['decoys'] if q not in d['hiders'].values()][-8:]
             return
 
@@ -115,9 +141,10 @@ def _next_freeze(r):
     ids=_order_ids(r,d)
     if not ids:_end(r,'Round complete');return
     tag=ids[(d['round']-1)%len(ids)]
-    d.update(tagger=tag,holder=tag,timer=min(22.,112./max(2,len(ps))),bursts=[],freeze_round=0)
+    walls=[dict(x=338,y=150,w=42,h=112),dict(x=580,y=318,w=42,h=112)] if d.get('theme') in ('glacier','frost','crystal') else []
+    d.update(tagger=tag,holder=tag,timer=min(22.,112./max(2,len(ps))),bursts=[],freeze_round=0,walls=walls)
     for i,p in enumerate(ps):
-        _player_defaults(p);p.update(role='Tagger' if p['id']==tag else 'Skater',frozen=False,freeze_grace=1.,dash_timer=0.,ice_vx=0.,ice_vy=0.,rescue=0.)
+        _player_defaults(p);p.update(role='Tagger' if p['id']==tag else 'Skater',frozen=False,freeze_grace=1.,dash_timer=0.,ice_vx=0.,ice_vy=0.,rescue=0.,rescue_chain=0,rescue_chain_timer=0.)
         if p['id']==tag:p.update(x=480,y=270)
         else:p.update(x=(94,870,94,870,300,660,480,300)[i],y=(110,430,430,110,100,440,100,450)[i])
 
@@ -130,7 +157,7 @@ def _finish_freeze(r):
 def _next_memory(r):
     d=r['data'];ids=_order_ids(r,d);old=d['turn']
     if not ids:_end(r,'All pairs complete!');return
-    d['turn']=ids[(ids.index(old)+1)%len(ids)] if old in ids else ids[0];d['timer']=9.;d['notice']='Flip two cards.';d['peek']={}
+    d['turn']=ids[(ids.index(old)+1)%len(ids)] if old in ids else ids[0];d['timer']=float(d.get('memory_turn_seconds',9));d['notice']='Flip two cards.';d['peek']={}
 
 def tick(r,dt,t):
     if r['phase']!='playing':return
@@ -160,10 +187,16 @@ def tick(r,dt,t):
         if tag is None:_finish_freeze(r);return
         for p in ps:
             p['freeze_grace']=max(0,p.get('freeze_grace',0)-dt);p['dash_timer']=max(0,p.get('dash_timer',0)-dt)
+            p['rescue_chain_timer']=max(0,p.get('rescue_chain_timer',0)-dt)
+            if p['rescue_chain_timer']<=0:p['rescue_chain']=0
             if p['frozen']:p.update(v7_move=False,ice_vx=0.,ice_vy=0.);continue
             dx,dy=_move(p);speed=(220 if p is tag else 205)+(100 if p['v7_dash']>0 else 0)
             blend=min(1,dt*7.0);p['ice_vx']+=(dx*speed-p['ice_vx'])*blend;p['ice_vy']+=(dy*speed-p['ice_vy'])*blend
-            p['x']=_clamp(p['x']+p['ice_vx']*dt,19,W-19);p['y']=_clamp(p['y']+p['ice_vy']*dt,65,H-22)
+            x=_clamp(p['x']+p['ice_vx']*dt,19,W-19);y=_clamp(p['y']+p['ice_vy']*dt,65,H-22)
+            if not _blocked(x,p['y'],d.get('walls',[])):p['x']=x
+            else:p['ice_vx']=0.
+            if not _blocked(p['x'],y,d.get('walls',[])):p['y']=y
+            else:p['ice_vy']=0.
             p['v7_move']=hypot(p['ice_vx'],p['ice_vy'])>10
             if hypot(dx,dy)>.1:p['v7_fx'],p['v7_fy']=dx,dy
         if tag['v7_cd']<=0:
@@ -178,13 +211,16 @@ def tick(r,dt,t):
                 frozen['rescue']=1. if _dist(p,frozen)<36 else min(1.,frozen['rescue']+dt*1.6)
                 if frozen['rescue']>=1.:
                     frozen['frozen']=False;frozen['freeze_grace']=1.75;frozen['rescue']=0.
-                    p['score']+=1;frozen['v7_pop']=.4;_fx(d,frozen['x'],frozen['y'],'#ffdb82','spark',.6,'FREE!')
+                    p['rescue_chain']=p.get('rescue_chain',0)+1;p['rescue_chain_timer']=6.;bonus=int(p['rescue_chain']>=2)
+                    p['score']+=1+bonus;frozen['v7_pop']=.4;_fx(d,frozen['x'],frozen['y'],'#ffdb82','spark',.6,'CHAIN RESCUE!' if bonus else 'FREE!')
             else:frozen['rescue']=max(0.,frozen['rescue']-dt)
         if d['timer']<=0 or all(p is tag or p['frozen'] for p in ps):_finish_freeze(r)
     elif mode=='delivery':
-        d['elapsed']+=dt
+        d['elapsed']+=dt;period={'low':8.,'normal':6.,'high':4.}[d['traffic']]
+        d['traffic_red']=d['elapsed']%period>period*({'low':.82,'normal':.67,'high':.52}[d['traffic']])
         for p in ps:
-            _walk(p,dt,325 if p['v7_dash']>0 else 195,d['walls'])
+            slowed=d['traffic_red'] and any(z['x']<=p['x']<=z['x']+z['w'] and z['y']<=p['y']<=z['y']+z['h'] for z in d['traffic_zones'])
+            _walk(p,dt,(325 if p['v7_dash']>0 else 195)*(.52 if slowed else 1),d['walls'])
             target=p['delivery_target'];depot=d['depots'][target];shop=d['destinations'][target]
             if p['delivery_has']:p['parcel_timer']=max(0,p['parcel_timer']-dt)
             if not p['delivery_has'] and _dist(p,depot)<36:
@@ -195,19 +231,19 @@ def tick(r,dt,t):
                 p['parcel_kind']=['urgent','fragile','standard'][(p['delivery_count']-1)%3];p['parcel_timer']=0.
                 p['score']+=value;p['delivery_has']=False;p['v7_pop']=.4;d['delivered']+=1
                 p['delivery_target']=(target+1+_rng(d).randrange(3))%4
-                _fx(d,shop['x'],shop['y'],p['color'],'spark',.72,'+'+str(value)+' DELIVERED')
+                _fx(d,shop['x'],shop['y'],p['color'],'spark',.72,'EXPRESS! +'+str(value) if p['delivery_combo']%5==0 else '+'+str(value)+' DELIVERED')
     elif mode=='musical':
         d['timer']-=dt;d['beat']+=dt*d['tempo']/60.
         if d['stage']!=2:
             for p in ps:_walk(p,dt,235)
         if d['stage']==0 and d['timer']<=0:
-            n=max(1,len(ps)-1-(d['round']-1)//2);d['safe']=_rng(d).sample(range(15),n);d.update(stage=1,timer=3.9,claimed={})
+            n=max(1,len(ps)-1-(d['round']-1)//2);d['safe']=_rng(d).sample(range(15),n);d.update(stage=1,timer=3.9,claimed={},tile_radius=max(39,58-(d['round']-1)*3))
             for p in ps:p['v7_claimed']=False
         elif d['stage']==1 and d['timer']<=0:
             claimed={}
             for key in d['safe']:
                 tile=d['tiles'][key]
-                options=[p for p in ps if p['id'] not in claimed.values() and abs(p['x']-tile['x'])<58 and abs(p['y']-tile['y'])<55]
+                options=[p for p in ps if p['id'] not in claimed.values() and abs(p['x']-tile['x'])<d['tile_radius'] and abs(p['y']-tile['y'])<d['tile_radius']-3]
                 if options:
                     p=min(options,key=lambda p:(_dist(p,tile),p['id']));claimed[str(key)]=p['id'];p['v7_claimed']=True
                     p['v7_streak']+=1;p['score']+=2+(p['v7_streak']%3==0);_fx(d,tile['x'],tile['y'],p['color'],'spark',.65,'SAFE!')
@@ -226,29 +262,30 @@ def tick(r,dt,t):
             d['resolve']-=dt
             if d['resolve']<=0:
                 if d['last_match']:
-                    d['open']=[];d['timer']=9.;d['notice']='Match! Go again.'
-                    if len(d['matched'])>=16:_end(r,'All eight pairs found!')
+                    d['open']=[];d['timer']=float(d.get('memory_turn_seconds',9));d['notice']='Match! Go again.'
+                    if len(d['matched'])>=len(d['cards']):_end(r,'All pairs found!')
                 else:d['open']=[];_next_memory(r)
         else:
             d['timer']-=dt
             if d['timer']<=0:d['open']=[];_next_memory(r)
 
-def _card_index(a):
+def _card_index(a,d=None):
     try:x,y=float(a.get('x',-1)),float(a.get('y',-1))
     except (ValueError,TypeError):return None
     if not isfinite(x) or not isfinite(y):return None
-    u,v=x-248,y-69
-    if not(0<=u<4*116 and 0<=v<4*113):return None
-    if u%116>104 or v%113>101:return None
-    return int(v//113)*4+int(u//116)
+    gx,gy,sx,sy,w,h,n=_memory_geo(d or {});u,v=x-gx,y-gy
+    if not(0<=u<n*sx and 0<=v<n*sy):return None
+    if u%sx>w or v%sy>h:return None
+    return int(v//sy)*n+int(u//sx)
 def action(r,p,a,t):
     if r['phase']!='playing' or not p.get('alive',True):return
     d=r['data'];mode=r['mode']
     if mode=='prop':
-        if p['id']==d['holder'] and d['stage']==1 and p['v7_cd']<=0:
+        if p['id']==d['holder'] and d['stage']==1 and p['v7_cd']<=0 and d.get('scans_remaining')!=0:
             props=[q for q in d['props'] if _dist(q,p)<65]
             if not props:return
             slot=min(props,key=lambda q:_dist(q,p));i=slot['id'];p['v7_cd']=1.1
+            if d['scans_remaining'] is not None:d['scans_remaining']-=1
             hidden=next((k for k,v in d['hiders'].items() if v==i),None)
             if hidden:
                 other=r['players'].get(hidden);d['hiders'].pop(hidden,None);d['found'].append(i);p['score']+=4
@@ -268,13 +305,13 @@ def action(r,p,a,t):
         if p['delivery_has'] and p['parcel_kind']=='fragile':p['parcel_fragile']=False
         _fx(d,p['x'],p['y'],p['color'],'spark',.35,'ZIP!')
     elif mode=='memory' and p['id']==d['turn'] and d['resolve']<=0:
-        idx=_card_index(a)
+        idx=_card_index(a,d)
         # One private peek per match, only on your turn before flipping.
         try:badge_tap=float(a.get('x',-1))>=0 and float(a.get('x',-1))<220 and 0<=float(a.get('y',-1))<55
         except (ValueError,TypeError):badge_tap=False
         if a.get('kind')=='peek' or badge_tap:
             if d['open'] or p['id'] in d['peek_used']:return
-            options=[i for i in range(16) if str(i) not in d['matched']]
+            options=[i for i in range(len(d['cards'])) if str(i) not in d['matched']]
             if options:
                 chosen=idx if idx in options else _rng(d).choice(options)
                 d['peek_used'].append(p['id']);d['peek'][p['id']]={'cell':chosen,'ttl':1.25}
@@ -286,9 +323,9 @@ def action(r,p,a,t):
         if len(d['open'])==2:
             i,j=d['open'];same=d['cards'][i]==d['cards'][j];d['last_match']=same;d['resolve']=.9
             if same:
-                d['matched'][str(i)]=p['id'];d['matched'][str(j)]=p['id'];p['score']+=2;d['pairs']+=1;d['notice']='Pair matched!'
+                d['matched'][str(i)]=p['id'];d['matched'][str(j)]=p['id'];p['memory_streak']=p.get('memory_streak',0)+1;p['score']+=2+int(p['memory_streak']>=3);d['pairs']+=1;d['notice']='PAIR STREAK!' if p['memory_streak']>=3 else 'Pair matched!'
                 _fx(d,480,288,p['color'],'spark',.75,'PAIR!')
-            else:d['notice']='Try another pair next turn.'
+            else:p['memory_streak']=0;d['notice']='Try another pair next turn.'
 
 def timeout(r):
     if r['mode']=='prop' and r['data']['stage']!=2:
@@ -305,7 +342,7 @@ def public(r,p,d):
     d.pop('seed',None);d.pop('seq',None)
     if r['mode']=='prop':
         hidden=d.pop('hiders',{});loc=hidden.get(p['id'])
-        d.pop('decoys',None)
+        d.pop('decoys',None);d.pop('hidden_moves',None)
         if d['stage']!=2 and r['phase']!='results':d.pop('reveals',None)
         else:loc=None
         d['remaining']=len(hidden)
@@ -313,7 +350,7 @@ def public(r,p,d):
             d['own_prop']=loc;d['role']='Prop'
             d['notice']='Your prop: '+chr(65+loc%6)+str(loc//6+1)+'. '+str(p.get('prop_swaps',0))+' scan-phase swaps left.'
         elif p['id']==d['holder']:
-            d['role']='Scanner';d['notice']='Wait for the hide countdown.' if d['stage']==0 else 'Hiding spots revealed!' if d['stage']==2 else 'Walk near a prop and tap SCAN.'
+            d['role']='Scanner';d['notice']='Wait for the hide countdown.' if d['stage']==0 else 'Hiding spots revealed!' if d['stage']==2 else 'No scan charges left!' if d.get('scans_remaining')==0 else 'Walk near a prop and tap SCAN.'
         elif p.get('display') or p.get('spectator'):d['notice']='Props are choosing a spot.' if d['stage']==0 else 'Find the disguised friends!'
         else:d['notice']='Found! Watch the rest of this round.'
     elif r['mode']=='memory':
@@ -364,7 +401,7 @@ def bot_step(r,p,t):
         q=(d['destinations'] if p['delivery_has'] else d['depots'])[p['delivery_target']]
         # Use the same two broad corridors visible on the toy town board.
         direction=1 if q['x']>p['x'] else -1
-        walls=[(337,365,303),(595,623,237)]
+        walls=list(d.get('delivery_corridors',[(337,365,303),(595,623,237)]))
         if direction<0:walls.reverse()
         goal=(q['x'],q['y'])
         for left,right,gap in walls:
@@ -383,10 +420,10 @@ def bot_step(r,p,t):
     elif mode=='memory' and d['turn']==p['id'] and d['resolve']<=0:
         if t<p.get('v7_bot_wait',0):return
         p['v7_bot_wait']=t+.58
-        options=[i for i in range(16) if i not in d['open'] and str(i) not in d['matched']]
+        options=[i for i in range(len(d['cards'])) if i not in d['open'] and str(i) not in d['matched']]
         # Random unknown card choice; the bot cannot peek at hidden symbols.
         if options:
-            i=rng.choice(options);action(r,p,{'x':248+(i%4)*116+52,'y':69+(i//4)*113+50},t)
+            i=rng.choice(options);gx,gy,sx,sy,w,h,n=_memory_geo(d);action(r,p,{'x':gx+(i%n)*sx+w/2,'y':gy+(i//n)*sy+h/2},t)
 def cos_approx(t):
     # Cheap periodic joystick drift for a bot during visual dance phase.
     t=t%4

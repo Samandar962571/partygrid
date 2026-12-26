@@ -23,6 +23,8 @@ MAPS={
     'classic':dict(base=84.,speed=105.,wind=0.,tol=7.,target=342.,name='Cotton Clouds'),
     'breeze':dict(base=78.,speed=108.,wind=21.,tol=6.,target=323.,name='Breezy Balloons'),
     'frost':dict(base=88.,speed=92.,wind=0.,tol=3.,target=323.,name='Ice Cream Peaks'),
+    'city':dict(base=86.,speed=118.,wind=7.,tol=6.,target=342.,name='Rooftop City'),
+    'moon':dict(base=88.,speed=68.,wind=0.,tol=6.,target=342.,name='Moon Bounce'),
     'sunset':dict(base=92.,speed=142.,wind=8.,tol=6.,target=342.,name='Sunset Sky'),
 }
 COLORS=['#f6b6d6','#81d9f0','#f9d378','#b7b0ef','#a5dfa8','#f2a7a3','#93c7f8','#f4c4a2']
@@ -48,7 +50,7 @@ def boxes(piece):
     u=UNIT/2
     return [(piece['x']+x-u,piece['x']+x+u,piece['y']+y-u,piece['y']+y+u) for x,y in offsets(piece)]
 def com(piece):return piece['x']+sum(x for x,y in offsets(piece))/len(offsets(piece))
-def _mass(piece):return len(offsets(piece))
+def _mass(piece):return len(offsets(piece))*(1.7 if piece.get('kind')=='heavy' else 1.)
 def _ov(a,b):return min(a[1],b[1])-max(a[0],b[0])
 def _piece_for(d,index):
     """Each lane uses the same seeded piece sequence for fair head-to-head play."""
@@ -61,9 +63,13 @@ def _piece_for(d,index):
 def _spawn(d,lane,p):
     i=lane['serial'];shape,color=_piece_for(d,i);lane['serial']+=1
     piece={'id':i,'shape':shape,'color':color,'rot':0,'x':LANE/2,'y':80.}
+    # Fair special blocks: every lane shares the same sequence. Only themed modes opt in.
+    if d.get('specials') and i%7==4:piece['kind']='glue'
+    elif d.get('specials') and i%7==6:piece['kind']='heavy'
+    else:piece['kind']='normal'
     lane['active']=piece;lane['rotate_cd']=0.;lane['ghost_y']=None;lane['status']='FALLING';lane['next']=_piece_for(d,i+1)[0]
     p['stack_next']=NAMES[lane['next']];p['stack_status']='Stacking'
-    p['stack_piece']=NAMES[shape]
+    p['stack_piece']=NAMES[shape]+(' · '+piece['kind'].upper() if piece['kind']!='normal' else '')
     dist=_landing_distance(lane,piece,d)
     lane['ghost_y']=piece['y']+dist if dist is not None else None
     # Spawn at the highest point of the safe airspace; don't materialize inside another block.
@@ -76,7 +82,7 @@ def start(r):
     if key=='random':key=Random(randbits(32)).choice(tuple(MAPS))
     if key not in MAPS:key='classic'
     spec=MAPS[key]
-    d.update(map=key,map_name=spec['name'],base=spec['base'],speed=spec['speed'],wind_strength=spec['wind'] if conf.get('powerups',True) is not False else 0.,wind=0.,tol=spec['tol'],target=spec['target'],floor=FLOOR,unit=UNIT,lane_width=LANE,elapsed=0.,seed=randbits(32),lanes={})
+    d.update(map=key,map_name=spec['name'],base=spec['base'],speed=spec['speed'],wind_strength=spec['wind'] if conf.get('powerups',True) is not False else 0.,wind=0.,specials=key in ('city','moon') and conf.get('powerups',True) is not False,tol=spec['tol'],preview=conf.get('piecePreview',True) is not False,target=conf.get('targetHeight') if conf.get('targetHeight') in (260,323,342) else spec['target'],floor=FLOOR,unit=UNIT,lane_width=LANE,elapsed=0.,seed=randbits(32),lanes={})
     for i,p in enumerate(ps):
         lane=dict(stack=[],active=None,debris=[],unstable=None,serial=0,spawn_wait=0.,rotate_cd=0.,up=False,hold=0.,placed=0,misses=0,milestone=0,milestoneFlash=0.,status='FALLING',next='',flash=0.)
         d['lanes'][p['id']]=lane;p.update(x=(i+.5)*W/max(1,len(ps)),y=FLOOR,score=0,alive=True,finished=False,stack_height=0,stack_milestone=0,stack_status='Ready',stack_pieces=0,stack_misses=0,stack_next='',stack_piece='')
@@ -138,7 +144,7 @@ def _unstable(lane,d):
         if not iv:margin=UNIT;direction=-1 if center<LANE/2 else 1
         else:
             lo=min(a for a,b in iv);hi=max(b for a,b in iv);left=lo-center;right=center-hi
-            margin=max(left,right)-d['tol'];direction=-1 if left>right else 1
+            margin=max(left,right)-(d['tol']+(5 if q.get('kind')=='glue' else 0));direction=-1 if left>right else 1
         if margin>0 and (worst is None or margin>worst['margin']):
             worst=dict(ids=sorted(ids),direction=direction,margin=margin,pivot=q['x'],ttl=.48)
     return worst
@@ -243,7 +249,7 @@ def _tick_lane(r,p,dt,t):
     if up and not lane['up']:_rotate(lane,d)
     lane['up']=up
     _move_x(lane,q,d,(dx*126+d['wind'])*dt)
-    step=(d['speed']+(260 if dy>.45 else 0))*dt
+    step=(d['speed']*(1.16 if q.get('kind')=='heavy' else 1.)+(260 if dy>.45 else 0))*dt
     dist=_landing_distance(lane,q,d);lane['ghost_y']=q['y']+dist if dist is not None else None
     if dist is not None and dist<=step+.001:
         q['y']+=dist;_settle(lane,p,d)
@@ -279,7 +285,14 @@ def timeout(r):
 def public(r,p,d):
     # Seed and bot-placement internals are unnecessary on clients.
     d.pop('seed',None)
+    if not d.get('preview',True):
+        for lane in d.get('lanes',{}).values():lane.pop('next',None)
     return d
+
+def public_players(r,players):
+    if not r.get('data',{}).get('preview',True):
+        for p in players:p.pop('stack_next',None)
+    return players
 
 def bot_step(r,p,t):
     """Aim and rotate using visible stack geometry through the same player controls."""

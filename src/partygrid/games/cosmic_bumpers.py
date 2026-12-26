@@ -20,6 +20,8 @@ MAPS={
     'candy':{
         'name':'Candy Comet','wallCells':[(4,2,2,2),(14,2,2,2),(4,6,2,2),(14,6,2,2)],
         'bumpers':[(480,278,0,128,4.6,0.0),(295,278,100,0,4.0,1.8),(665,278,100,0,4.0,4.1)]},
+    'belt':{'name':'Asteroid Belt','wallCells':[(5,2,1,2),(14,6,1,2),(7,7,2,1),(12,2,2,1)],'bumpers':[(480,278,125,0,5.2,0.0),(111,278,0,90,4.4,1.2),(850,278,0,90,4.4,3.1)],'wells':[(340,278),(620,278)]},
+    'moon':{'name':'Moon Park','wallCells':[(5,3,2,1),(13,6,2,1)],'bumpers':[(480,278,135,0,5.0,0.0),(111,278,0,85,5.4,1.1),(850,278,0,85,5.4,3.0)],'wells':[(480,155),(480,402)]},
     'orbit':{
         'name':'Orbit Park','wallCells':[(9,2,2,2),(9,6,2,2),(3,4,2,2),(15,4,2,2)],
         'bumpers':[(480,278,135,0,5.0,0.0),(285,174,0,70,4.2,1.3),(675,384,0,70,4.2,3.5)]},
@@ -68,14 +70,14 @@ def start(r):
     d=r['data'];d.update(map=mapid,mapName=spec['name'],cols=COLS,rows=ROWS,cw=CW,ch=CH,x0=X0,y0=Y0,
         tiles=[None]*(COLS*ROWS),walls=walls,blocked=sorted(blocked),bumpers=movers,pickups=[],
         elapsed=0.0,powerups=power,seed=secrets.randbits(32),pickupSeq=0,pickupClock=4.5,effects=[],
-        tagLocks={},zones=[dict(x=480,y=278,r=65,owner=None,charge=0.,cooldown=0.)],teamMode=r.get('format')=='teams')
+        tagLocks={},wells=[dict(x=x,y=y,r=90) for x,y in spec.get('wells',[])],zones=[dict(x=480,y=278,r=65,owner=None,charge=0.,cooldown=0.)],teamMode=r.get('format')=='teams')
     for i,p in enumerate(players(r)):
         x,y=center(*STARTS[i%len(STARTS)])
         # All configured spawn cells are free, with an extra defensive fallback.
         if not _free(d,x,y):
             x,y=next((center(gx,gy) for gy in range(ROWS) for gx in range(COLS) if _free(d,*center(gx,gy))),center(1,1))
         p.update(x=x,y=y,vx=0.,vy=0.,heading=0. if x<X0+COLS*CW/2 else math.pi,
-            score=0,painted=0,tags=0,zonePoints=0,trail=[],trailClock=0.0,popCooldown=0.,popFlash=0.,wideTime=0.,zoomTime=0.,
+            score=0,painted=0,tags=0,zonePoints=0,popChain=0,popChainTime=0.,trail=[],trailClock=0.0,popCooldown=0.,popFlash=0.,wideTime=0.,zoomTime=0.,
             feedback='',feedbackTime=0.,bumpFlash=0.,mapName=d['mapName'],powerups=power,alive=True,finished=False)
         _paint(r,p,x,y,34)
     if power:
@@ -141,13 +143,18 @@ def _step(r,dt):
     for b in d['bumpers']:
         a=d['elapsed']*math.tau/b['period']+b['phase'];b['x']=b['baseX']+b['ampX']*math.sin(a);b['y']=b['baseY']+b['ampY']*math.sin(a)
     for p in ps:
-        for k in ('popCooldown','popFlash','wideTime','zoomTime','feedbackTime','bumpFlash'):
+        for k in ('popCooldown','popFlash','wideTime','zoomTime','feedbackTime','bumpFlash','popChainTime'):
             p[k]=max(0.,p[k]-dt)
         dx,dy=p.get('dx',0.),p.get('dy',0.);n=max(1.,math.hypot(dx,dy));dx/=n;dy/=n
         speed=300 if p['zoomTime']>0 else 235
         a=1-math.exp(-dt*(12 if abs(dx)+abs(dy)>.05 else 15))
         p['vx']+=(speed*dx-p['vx'])*a;p['vy']+=(speed*dy-p['vy'])*a
         if math.hypot(p['vx'],p['vy'])>12:p['heading']=math.atan2(p['vy'],p['vx'])
+        # Cartoon localized drift on space-themed maps.
+        for well in d.get('wells',[]):
+            xx,yy=well['x']-p['x'],well['y']-p['y'];dist=math.hypot(xx,yy)
+            if 1<dist<well['r']:
+                force=130*(1-dist/well['r']);p['vx']+=xx/dist*force*dt;p['vy']+=yy/dist*force*dt
         _move(p,p['vx']*dt,p['vy']*dt,d)
         # Soft circular rubber bumpers push toys outward rather than stopping play.
         for b in d['bumpers']:
@@ -223,7 +230,12 @@ def action(r,p,a,t):
     p['popCooldown']=POP_COOLDOWN;p['popFlash']=.6
     radius=120 if p['wideTime']>0 else 92
     count=_paint(r,p,p['x'],p['y'],radius)
-    _feedback(p,'PAINT POP! +'+str(count),.8)
+    chain=p.get('popChain',0)+1 if p.get('popChainTime',0)>0 else 1
+    if count>=3:
+        p['popChain']=min(5,chain);p['popChainTime']=6.5
+        if chain>=3:p['zonePoints']+=1
+    else:p['popChain']=0;p['popChainTime']=0.
+    _feedback(p,('CHAIN '+str(p['popChain'])+'! ' if p['popChain']>1 else 'PAINT POP! ')+'+'+str(count),.8)
     _fx(r['data'],p['x'],p['y'],p['color'],'pop',.62)
     _scores(r)
 

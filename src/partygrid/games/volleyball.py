@@ -1,6 +1,7 @@
 """Slime Volleyball: original, non-contact cartoon arcade sport."""
 import math, random
 
+CONTROLLER_KEYS=('rally','record','wind')
 MODES={'volley':('Slime Volleyball',105,2,8,'Jump, bounce the ball over the net and score when it touches the other side. First to the target wins.','moveAction',True)}
 W,H=960,540
 FLOOR=478
@@ -12,6 +13,8 @@ COURTS={
     'beach':{'gravity':575,'netTop':304,'jump':425,'name':'Sunset Beach'},
     'garden':{'gravity':650,'netTop':288,'jump':455,'name':'Garden Court'},
     'space':{'gravity':465,'netTop':293,'jump':380,'name':'Moon Dome'},
+    'rooftop':{'gravity':540,'netTop':291,'jump':420,'name':'Rooftop Rally','wind':38},
+    'snow':{'gravity':610,'netTop':299,'jump':438,'name':'Snow Court','wind':24},
 }
 
 def clamp(x,a,b):return max(a,min(b,x))
@@ -27,7 +30,7 @@ def _choice(v,vals,default):
     if v=='random':return random.choice(vals)
     return v if isinstance(v,str) and v in vals else default
 def _target(v,default):
-    return v if type(v) is int and v in (3,5,7) else default
+    return v if type(v) is int and v in (3,5,7,11) else default
 
 def start(r):
     ps=players(r)
@@ -35,13 +38,16 @@ def start(r):
         for i,p in enumerate(ps):p['team']=i%2
     cfg=_config(r);court=_choice(cfg.get('map'),COURTS,'beach');rules=COURTS[court]
     d=r['data']
-    d.update(map=court,mapName=rules['name'],gravity=rules['gravity'],netTop=rules['netTop'],jump=rules['jump'],
+    factor={'low':.82,'normal':1.,'high':1.15}.get(cfg.get('gravity'),1.)
+    d.update(map=court,mapName=rules['name'],gravity=rules['gravity']*factor,netTop=rules['netTop'],jump=rules['jump']*math.sqrt(factor),
+        ballRadius={'small':13,'normal':16,'large':20}.get(cfg.get('ballSize'),BALL_R),
+        wind=rules.get('wind',0),windClock=0.,
         goals=[0,0],goalLimit=_target(cfg.get('goalLimit'),5 if len(ps)==2 else 7),
         floor=FLOOR,powerups=cfg.get('powerups') is not False,pause=0,lastTeam=-1,rally=0,record=0,
         serve=random.randrange(2),ball=dict(x=0.0,y=0.0,vx=0.0,vy=0.0,flash=0.0,lastTouch=None),notice='Get ready!')
     for p in ps:
         p.update(score=0,alive=True,finished=False,vx=0.0,vy=0.0,grounded=True,jumpLatch=False,
-                 jumpBuffer=0.0,spike=0.0,dive=0.0,skillCooldown=0.0,hitLock=0.0,hits=0,feedback='',feedbackTime=0.0,goalLimit=d['goalLimit'],
+                 jumpBuffer=0.0,spike=0.0,dive=0.0,skillCooldown=0.0,hitLock=0.0,hits=0,spikeMeter=0.,feedback='',feedbackTime=0.0,goalLimit=d['goalLimit'],
                  mapName=d['mapName'])
     _serve(r)
 
@@ -51,7 +57,7 @@ def _serve(r):
         team=p['team'];i=counts[team];counts[team]+=1
         x=250+(i%2)*124-(i//2)*90
         if team==1:x=W-x
-        p.update(x=x,y=FLOOR-PLAYER_R,vx=0.,vy=0.,grounded=True,jumpBuffer=0.,jumpLatch=False,hitLock=0.)
+        p.update(role=('NET' if i%2 else 'BACK') if len(players(r))>=4 else '',x=x,y=FLOOR-PLAYER_R,vx=0.,vy=0.,grounded=True,jumpBuffer=0.,jumpLatch=False,hitLock=0.)
     side=d['serve'];ball=d['ball']
     # Automatic high looping serve prevents dead rounds and gives both teams time to move.
     ball.update(x=225 if side==0 else W-225,y=202,vx=215 if side==0 else -215,vy=-340,
@@ -69,7 +75,8 @@ def _move(p,dt,d):
     if p['grounded'] and p['jumpBuffer']>0:
         p['vy']=-d['jump'];p['grounded']=False;p['jumpBuffer']=0.
     target=clamp(dx,-1,1)*(365 if p['dive'] else 250)
-    p['vx']+=(target-p['vx'])*(1-math.exp(-dt*(13 if abs(dx)>.1 else 19)))
+    accel=(8 if abs(dx)>.1 else 10) if d.get('map')=='snow' else (13 if abs(dx)>.1 else 19)
+    p['vx']+=(target-p['vx'])*(1-math.exp(-dt*accel))
     lo,hi=(PLAYER_R,NET_X-NET_W/2-PLAYER_R) if p['team']==0 else (NET_X+NET_W/2+PLAYER_R,W-PLAYER_R)
     p['x']=clamp(p['x']+p['vx']*dt,lo,hi)
     p['vy']+=d['gravity']*dt
@@ -79,7 +86,7 @@ def _move(p,dt,d):
 
 def _bounce(p,b,d):
     dx=b['x']-p['x'];dy=b['y']-p['y'];n=math.hypot(dx,dy)
-    total=PLAYER_R+BALL_R
+    radius=d.get('ballRadius',BALL_R);total=PLAYER_R+radius
     if n>=total or p['hitLock']>0:return
     if n<.01:ux,uy=0.,-1.
     else:ux,uy=dx/n,dy/n
@@ -89,23 +96,26 @@ def _bounce(p,b,d):
     dot=(b['vx']-p['vx'])*ux+(b['vy']-p['vy'])*uy
     if dot>20 and uy<0:return
     force=clamp(280+max(0,-dot)*.38+max(0,-p['vy'])*.17,300,500)
-    b['x']=p['x']+ux*(total+1);b['y']=min(FLOOR-BALL_R,p['y']+uy*(total+1))
+    b['x']=p['x']+ux*(total+1);b['y']=min(FLOOR-radius,p['y']+uy*(total+1))
     b['vx']=clamp(ux*force+p['vx']*.48,-500,500)
     b['vy']=-clamp(335+abs(uy)*105+max(0,-p['vy'])*.16,365,535)
     # Centered hits still send the rally somewhere useful.
     if abs(b['vx'])<35:b['vx']=50 if p['team']==0 else -50
     p['hitLock']=.18;p['hits']+=1;d['rally']+=1;d['record']=max(d['record'],d['rally'])
-    spiking=p['spike']>0 and not p['grounded'] and b['y']<d['netTop']-BALL_R-30
+    spiking=p['spike']>0 and not p['grounded'] and b['y']<d['netTop']-radius-30
+    super_spike=d['powerups'] and spiking and p.get('spikeMeter',0)>=.95
     if spiking:
-        b['vx']=510 if p['team']==0 else -510
-        b['vy']=120 if abs(b['x']-NET_X)<140 else -170
+        b['vx']=(620 if super_spike else 510)*(1 if p['team']==0 else -1)
+        b['vy']=(185 if super_spike else 120) if abs(b['x']-NET_X)<140 else -170
         p['spike']=0.0
-    powered=d['powerups'] and p['hits']%3==0
+    if super_spike:p['spikeMeter']=0.
+    elif d['powerups']:p['spikeMeter']=min(1.,p.get('spikeMeter',0)+.34)
+    powered=d['powerups'] and p['hits']%3==0 and not super_spike
     if powered:
         b['vx']=clamp(b['vx']*1.24,-590,590);b['vy']=max(-610,b['vy']*1.13)
-    b.update(flash=.24 if powered or spiking else .10,lastTouch=p['id'])
-    p['feedback']='SPIKE!' if spiking else 'SUPER BOUNCE!' if powered else 'NICE HIT!'
-    p['feedbackTime']=.8 if powered else .4
+    b.update(flash=.30 if super_spike else .24 if powered or spiking else .10,lastTouch=p['id'])
+    p['feedback']='SUPER SPIKE!' if super_spike else 'SPIKE!' if spiking else 'SUPER BOUNCE!' if powered else 'NICE HIT!'
+    p['feedbackTime']=.9 if super_spike else .8 if powered else .4
 
 def _point(r,side):
     d=r['data'];team=1-side
@@ -118,25 +128,28 @@ def _point(r,side):
     d['pause']=1.35;d['ball']['vx']=d['ball']['vy']=0.
 
 def _step(r,dt):
-    d=r['data'];b=d['ball'];ps=players(r)
+    d=r['data'];b=d['ball'];ps=players(r);radius=d.get('ballRadius',BALL_R)
+    d['windClock']=d.get('windClock',0.)+dt
+    if d['windClock']>=8:
+        d['windClock']-=8;d['wind']=-d.get('wind',0)
     for p in ps:_move(p,dt,d)
     b['flash']=max(0,b.get('flash',0)-dt)
     ox,oy=b['x'],b['y']
-    b['vy']=min(690,b['vy']+d['gravity']*dt)
+    b['vy']=min(690,b['vy']+d['gravity']*dt);b['vx']=clamp(b['vx']+d.get('wind',0)*dt,-650,650)
     b['x']+=b['vx']*dt;b['y']+=b['vy']*dt
-    if b['x']<BALL_R or b['x']>W-BALL_R:
-        b['x']=clamp(b['x'],BALL_R,W-BALL_R);b['vx']*=-.91
-    if b['y']<BALL_R+47:b['y']=BALL_R+47;b['vy']=abs(b['vy'])*.77
-    nt=d['netTop'];left=NET_X-NET_W/2-BALL_R;right=NET_X+NET_W/2+BALL_R
-    if left<b['x']<right and b['y']+BALL_R>nt:
-        if oy+BALL_R<=nt+3 and b['vy']>=0:
-            b['y']=nt-BALL_R;b['vy']=-abs(b['vy'])*.72-18
+    if b['x']<radius or b['x']>W-radius:
+        b['x']=clamp(b['x'],radius,W-radius);b['vx']*=-.91
+    if b['y']<radius+47:b['y']=radius+47;b['vy']=abs(b['vy'])*.77
+    nt=d['netTop'];left=NET_X-NET_W/2-radius;right=NET_X+NET_W/2+radius
+    if left<b['x']<right and b['y']+radius>nt:
+        if oy+radius<=nt+3 and b['vy']>=0:
+            b['y']=nt-radius;b['vy']=-abs(b['vy'])*.72-18
         elif ox<=left or (ox<NET_X and b['vx']>0):
             b['x']=left;b['vx']=-abs(b['vx'])*.82
         elif ox>=right or b['vx']<0:
             b['x']=right;b['vx']=abs(b['vx'])*.82
     for p in ps:_bounce(p,b,d)
-    if b['y']+BALL_R>=FLOOR:
+    if b['y']+radius>=FLOOR:
         _point(r,0 if b['x']<NET_X else 1)
 
 def tick(r,dt,t):
@@ -160,7 +173,7 @@ def action(r,p,a,t):
     if p.get('skillCooldown',0)<=0:
         if not p.get('grounded'):
             p['spike']=.30;p['skillCooldown']=.7
-            p.update(feedback='SPIKE READY!',feedbackTime=.35);return
+            p.update(feedback='SUPER SPIKE READY!' if r['data']['powerups'] and p.get('spikeMeter',0)>=.95 else 'SPIKE READY!',feedbackTime=.35);return
         if p.get('dy',0)>.45:
             p['dive']=.45;p['skillCooldown']=1.1
             p.update(feedback='DIVE!',feedbackTime=.5);return

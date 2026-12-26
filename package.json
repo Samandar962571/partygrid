@@ -1,10 +1,10 @@
 {
   "name": "partygrid-dev",
-  "version": "12.1.0",
+  "version": "13.0.0",
   "private": true,
   "description": "Development-only tests for PartyGrid's modern and legacy TV Canvas clients",
   "scripts": {
-    "check:js": "node tests/checks/check_js.js && node tests/test_v12_client.js && node tests/test_v121_fx.js",
+    "check:js": "node tests/checks/check_js.js && node tests/test_v12_client.js && node tests/test_v121_fx.js && node tests/test_v13_juice.js",
     "test:canvas": "python tests/run_checks.py --canvas",
     "test": "npm run check:js && npm run test:canvas"
   },

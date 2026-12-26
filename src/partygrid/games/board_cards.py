@@ -16,11 +16,15 @@ CONTROLLER_KEYS={
  'bingo_board','called','bingo_lines','bingo_count','bingo_turn_left','bingo_last','bingo_winners',
  'ludo_seats','ludo_pawns','ludo_roll','ludo_phase','ludo_legal','ludo_turn_left','ludo_home','ludo_last_roll','ludo_target','ludo_quick','ludo_event','ludo_team_mode',
  'card_round','card_rounds','card_stage','card_match_points','card_round_winners','card_turn_duration','card_assist_used','card_assist_partners',
- 'bingo_pattern','bingo_target','bingo_progress','bingo_recent','bingo_last_caller'
+ 'bingo_pattern','bingo_target','bingo_progress','bingo_recent','bingo_last_caller',
+ 'card_pending_draw','card_one_left','card_event','card_theme','card_stack_draw','card_sort_hand',
+ 'bingo_event','bingo_near','bingo_turn_duration','bingo_theme',
+ 'ludo_theme','ludo_turn_duration','ludo_capture_bonus','ludo_auto_single','ludo_animation_speed'
 }
 def config(r,mode):return r.get('game_config',{}).get(mode,{})
 def int_conf(value,default,lo,hi):
  return max(lo,min(hi,value)) if type(value) is int else default
+def theme_conf(value,allowed):return value if value in allowed else allowed[0]
 def team_mode(r):return r.get('format')=='teams' and len(r['players'])>=4
 def same_team(r,a,b):return r['players'][a].get('team')==r['players'][b].get('team')
 def now():return time.monotonic()
@@ -67,6 +71,8 @@ def new_deck():
    add(co,rank);add(co,rank)
  for _ in range(7):add('wild','wild')
  random.shuffle(deck);return deck
+def card_sort(d,pid):
+ if d.get('card_sort_hand'):d['hands'][pid].sort(key=lambda c:(c['color'],isinstance(c['rank'],str),str(c['rank']).zfill(3)))
 def card_take(d,pid,n=1):
  hand=d['hands'].setdefault(pid,[])
  for _ in range(n):
@@ -74,13 +80,18 @@ def card_take(d,pid,n=1):
    if len(d['discard'])<=1:break
    d['deck']=d['discard'][:-1];d['discard']=d['discard'][-1:];random.shuffle(d['deck'])
   hand.append(d['deck'].pop())
+ card_sort(d,pid)
 def card_playable(d,c):
+ if d.get('card_pending_draw'):return c['rank']=='plus2'
  return c['color']=='wild' or c['color']==d['active_color'] or c['rank']==d['discard'][-1]['rank']
 def card_score(r):
  d=r['data']
  for id,p in r['players'].items():p['score']=d.get('card_match_points',{}).get(id,0)*100+max(0,30-len(d['hands'].get(id,[])))
 def card_finish(r,winner=None,t=None):
- d=r['data'];counts={id:len(d['hands'].get(id,[])) for id in r['players']}
+ d=r['data']
+ if winner is None and d.get('card_stage')=='play' and d.get('card_pending_draw') and d.get('turn') in r['players']:
+  card_take(d,d['turn'],d['card_pending_draw'])
+ d['card_pending_draw']=0;counts={id:len(d['hands'].get(id,[])) for id in r['players']}
  if d.get('card_stage')=='between' and winner is None:
   ids=d.get('card_round_winners',[])
  else:
@@ -105,13 +116,13 @@ def card_finish(r,winner=None,t=None):
 def cards_deal(r,t):
  d=r['data'];order=list(r['players']);random.shuffle(order);deck=new_deck()
  for card in deck:card['id']=str(d['card_round'])+'-'+card['id']
- d.update(order=order,deck=deck,discard=[],hands={id:[] for id in order},card_direction=1,notice='Match the color or number, or play a wild.',finished=False,card_stage='play',card_assists={})
+ d.update(order=order,deck=deck,discard=[],hands={id:[] for id in order},card_direction=1,notice='Match the color or number, or play a wild.',finished=False,card_stage='play',card_assists={},card_pending_draw=0,card_event=None,card_one_left=[])
  for id in order:card_take(d,id,7)
  i=next((i for i,c in enumerate(d['deck']) if type(c['rank']) is int),0)
  top=d['deck'].pop(i);d['discard']=[top];d['active_color']=top['color'];turn_start(d,order[0],t,d['card_turn_duration']);card_score(r)
 def cards_start(r,t):
  d=r['data'];conf=config(r,'cards')
- d.update(card_round=1,card_rounds=int_conf(conf.get('rounds'),1,1,5),card_match_points={id:0 for id in r['players']},card_round_winners=[],card_turn_duration=int_conf(conf.get('turnTime'),15,8,30))
+ d.update(card_round=1,card_rounds=int_conf(conf.get('rounds'),1,1,5),card_match_points={id:0 for id in r['players']},card_round_winners=[],card_turn_duration=int_conf(conf.get('turnTime'),15,8,30),card_stack_draw=conf.get('stackDraw') is True,card_sort_hand=conf.get('sortHand') is True,card_theme=theme_conf(conf.get('map'),('classic','neon','felt')))
  # Multi-hand matches need extra room time unless the host explicitly set a limit.
  if d['card_rounds']>1 and not conf.get('duration') and 'until' in r:r['until']=max(r['until'],t+d['card_rounds']*240)
  cards_deal(r,t)
@@ -127,12 +138,12 @@ def cards_action(r,p,a,t):
  kind=a.get('kind')
  if kind=='assist':
   # One private card transfer per player per hand, only to an actual teammate.
-  if not team_mode(r) or d['card_assists'].get(pid) or len(d['hands'][pid])<2:return
+  if d.get('card_pending_draw') or not team_mode(r) or d['card_assists'].get(pid) or len(d['hands'][pid])<2:return
   target=a.get('target')
   if target not in r['players'] or target==pid or not same_team(r,pid,target):return
   cid=str(a.get('card',''));card=next((c for c in d['hands'][pid] if c['id']==cid),None)
   if card is None:return
-  d['hands'][pid].remove(card);d['hands'][target].append(card);d['card_assists'][pid]=True
+  d['hands'][pid].remove(card);d['hands'][target].append(card);card_sort(d,target);d['card_assists'][pid]=True
   d['notice']=p['name']+' passed one private card to a teammate.';card_advance(r,t);return
  if kind not in ('play','draw'):
   x,y=coords(a)
@@ -143,7 +154,9 @@ def cards_action(r,p,a,t):
     l,u,w,h=card_box(i,len(d['hands'][pid]))
     if l<=x<=l+w and u<=y<=u+h:a=dict(a,card=c['id']);kind='play';break
  if kind=='draw':
-  before=len(d['hands'][pid]);card_take(d,pid);d['notice']=p['name']+(' drew one card.' if len(d['hands'][pid])>before else ' passed. Deck exhausted.');card_advance(r,t);return
+  penalty=d.get('card_pending_draw',0);before=len(d['hands'][pid]);card_take(d,pid,penalty or 1);count=len(d['hands'][pid])-before
+  d['card_pending_draw']=0;d['notice']=p['name']+(' drew '+str(count)+(' card.' if count==1 else ' cards.') if count else ' passed. Deck exhausted.')
+  d['card_event']={'kind':'draw','player':pid,'count':count,'time':t};card_advance(r,t);return
  if kind!='play':return
  cid=str(a.get('card',''));hand=d['hands'][pid];c=next((c for c in hand if c['id']==cid),None)
  if not c or not card_playable(d,c):return
@@ -153,6 +166,8 @@ def cards_action(r,p,a,t):
   requested=a.get('color')
   d['active_color']=requested if requested in CARD_COLORS else max(CARD_COLORS,key=lambda co:sum(k['color']==co for k in hand))
  d['notice']=p['name']+' played '+('wild → '+d['active_color'] if c['color']=='wild' else c['color']+' '+str(c['rank']))+'.'
+ d['card_event']={'kind':'play','player':pid,'time':t}
+ if len(hand)==1:d['notice']+=' ONE CARD LEFT!'
  if not hand:card_finish(r,pid,t);return
  steps=1
  if c['rank']=='reverse':
@@ -161,6 +176,9 @@ def cards_action(r,p,a,t):
   if len(r['players'])==2:steps=2
  elif c['rank']=='skip':
   d['notice']+=' Next player skipped.';steps=2
+ elif c['rank']=='plus2' and d.get('card_stack_draw'):
+  d['card_pending_draw']=min(48,d.get('card_pending_draw',0)+2)
+  d['notice']+=' Stack another +2 or draw '+str(d['card_pending_draw'])+'.'
  elif c['rank']=='plus2':
   victim=next_id(r,d,direction=d['card_direction'])
   card_take(d,victim,2);d['notice']+=' '+names(r,[victim])+' draws two and is skipped.';steps=2
@@ -174,7 +192,8 @@ def cards_tick(r,t):
  if d['turn'] not in r['players']:
   card_advance(r,t);return
  if t>=d['deadline']:
-  pid=d['turn'];card_take(d,pid);d['notice']=r['players'][pid]['name']+' timed out and drew one.';card_advance(r,t)
+  pid=d['turn'];penalty=d.get('card_pending_draw',0);card_take(d,pid,penalty or 1);d['card_pending_draw']=0
+  d['notice']=r['players'][pid]['name']+' timed out and drew '+str(penalty or 1)+'.';d['card_event']={'kind':'draw','player':pid,'count':penalty or 1,'time':t};card_advance(r,t)
 
 # BINGO 1–25: independent hidden board permutations, public called set.
 BINGO_TURN=13.;BINGO_X,BINGO_Y,BINGO_SZ=270,84,72
@@ -189,20 +208,21 @@ def bingo_pattern(board,called,pattern):
 BINGO_TARGETS={'lines':5,'one-line':1,'two-lines':2,'corners':4,'full-house':25}
 def bingo_start(r,t):
  d=r['data'];order=list(r['players']);random.shuffle(order)
- pattern=config(r,'bingo').get('pattern','lines');pattern=pattern if pattern in BINGO_TARGETS else 'lines'
- d.update(order=order,boards={id:random.sample(list(range(1,26)),25) for id in order},called=[],bingo_lines={id:0 for id in order},bingo_progress={id:0 for id in order},bingo_pattern=pattern,bingo_target=BINGO_TARGETS[pattern],bingo_last=None,bingo_last_caller=None,bingo_recent=[],bingo_winners=[],notice='Call any unmarked number. Complete the selected pattern first.');turn_start(d,order[0],t,BINGO_TURN)
+ conf=config(r,'bingo');pattern=conf.get('pattern','lines');pattern=pattern if pattern in BINGO_TARGETS else 'lines'
+ d.update(order=order,boards={id:random.sample(list(range(1,26)),25) for id in order},called=[],bingo_lines={id:0 for id in order},bingo_progress={id:0 for id in order},bingo_near_private={id:False for id in order},bingo_pattern=pattern,bingo_target=BINGO_TARGETS[pattern],bingo_last=None,bingo_last_caller=None,bingo_recent=[],bingo_winners=[],bingo_event=None,bingo_theme=theme_conf(conf.get('map'),('classic','carnival','night')),bingo_turn_duration=int_conf(conf.get('turnTime'),13,8,30),notice='Call any unmarked number. Complete the selected pattern first.');turn_start(d,order[0],t,d['bingo_turn_duration'])
 def bingo_finish(r):
  d=r['data'];vals={id:d['bingo_progress'].get(id,0) for id in r['players']};w=choose_winner(r,vals)
  d['bingo_winners']=w;finish(r,names(r,w)+(' wins Bingo!' if len(w)==1 else ' tie in Bingo!'))
 def bingo_call(r,pid,n,t):
  d=r['data']
  if n not in range(1,26) or n in d['called']:return
- d['called'].append(n);d['bingo_last']=n;d['bingo_last_caller']=pid;d['bingo_recent']=(d['bingo_recent']+[n])[-8:];d['notice']=names(r,[pid])+' called '+str(n)+'.'
+ d['called'].append(n);d['bingo_event']={'kind':'call','number':n,'time':t};d['bingo_last']=n;d['bingo_last_caller']=pid;d['bingo_recent']=(d['bingo_recent']+[n])[-8:];d['notice']=names(r,[pid])+' called '+str(n)+'.'
  for id in r['players']:
   count=len(bingo_lines(d['boards'][id],d['called']));d['bingo_lines'][id]=count
   progress=bingo_pattern(d['boards'][id],d['called'],d['bingo_pattern']);d['bingo_progress'][id]=progress;r['players'][id]['score']=progress
+  board=d['boards'][id];called=d['called'];d['bingo_near_private'][id]=progress<d['bingo_target'] and any(bingo_pattern(board,called+[n],d['bingo_pattern'])>=d['bingo_target'] for n in board if n not in called)
  if max(d['bingo_progress'].get(id,0) for id in r['players'])>=d['bingo_target'] or len(d['called'])>=25:bingo_finish(r);return
- turn_start(d,next_id(r,d),t,BINGO_TURN)
+ turn_start(d,next_id(r,d),t,d.get('bingo_turn_duration',BINGO_TURN))
 def bingo_action(r,p,a,t):
  d=r['data']
  if d['turn']!=p['id'] or t>d['deadline']:return
@@ -216,7 +236,7 @@ def bingo_action(r,p,a,t):
  bingo_call(r,p['id'],n,t)
 def bingo_tick(r,t):
  d=r['data']
- if d['turn'] not in r['players']:turn_start(d,next_id(r,d),t,BINGO_TURN);return
+ if d['turn'] not in r['players']:turn_start(d,next_id(r,d),t,d.get('bingo_turn_duration',BINGO_TURN));return
  if t>=d['deadline']:
   left=[i for i in range(1,26) if i not in d['called']]
   if left:bingo_call(r,d['turn'],random.choice(left),t)
@@ -247,18 +267,18 @@ def ludo_score(r):
  for id,p in r['players'].items():p['score']=sum((100 if n==GOAL else n+1 if n>=0 else 0) for n in d['ludo_pawns'].get(id,()))
 def ludo_start(r,t):
  d=r['data'];order=list(r['players']);random.shuffle(order);seats=[0,2] if len(order)==2 else [0,1,2,3][:len(order)]
- quick=config(r,'ludo').get('quick') is True;target=2 if quick else 4;teams=team_mode(r)
+ conf=config(r,'ludo');quick=conf.get('quick') is True;target=2 if quick else 4;teams=team_mode(r)
  if teams:
   # Opposite seats belong to teammates, so each side has equal routes.
   order=sorted(order,key=lambda id:r['players'][id].get('team',0));seats=[0,2,1,3]
   pairs=dict(zip(order,seats));order=sorted(order,key=lambda id:pairs[id]);seats=[pairs[id] for id in order]
- d.update(order=order,ludo_seats=dict(zip(order,seats)),ludo_pawns={id:[-1]*target for id in order},ludo_roll=0,ludo_last_roll=0,ludo_phase='roll',ludo_target=target,ludo_quick=quick,ludo_team_mode=teams,ludo_event=None,notice='Roll a 6 to bring a pawn onto its start tile. Exact roll to finish.',ludo_home={id:0 for id in order});turn_start(d,order[0],t,LUDO_TURN)
+ d.update(order=order,ludo_seats=dict(zip(order,seats)),ludo_pawns={id:[-1]*target for id in order},ludo_roll=0,ludo_last_roll=0,ludo_phase='roll',ludo_target=target,ludo_quick=quick,ludo_team_mode=teams,ludo_event=None,ludo_capture_bonus=conf.get('captureBonus') is True,ludo_auto_single=conf.get('autoSingle') is True,ludo_turn_duration=int_conf(conf.get('turnTime'),15,8,30),ludo_theme=theme_conf(conf.get('map'),('classic','night','mithai')),ludo_animation_speed=theme_conf(conf.get('animationSpeed'),('normal','fast','off')),notice='Roll a 6 to bring a pawn onto its start tile. Exact roll to finish.',ludo_home={id:0 for id in order});turn_start(d,order[0],t,d['ludo_turn_duration'])
 def ludo_advance(r,t,again=False):
  d=r['data'];pid=d['turn'] if again and d['turn'] in r['players'] else next_id(r,d)
  for _ in range(len(d['order'])):
   if pid in r['players'] and ludo_count(d,pid)<d['ludo_target']:break
   pid=next_id(r,d,start=pid)
- turn_start(d,pid,t,LUDO_TURN)
+ turn_start(d,pid,t,d.get('ludo_turn_duration',LUDO_TURN))
  d['ludo_roll']=0;d['ludo_phase']='roll';ludo_score(r)
 def ludo_finish(r,winner=None):
  d=r['data'];ludo_score(r);vals={id:p['score'] for id,p in r['players'].items()};w=[winner] if winner in r['players'] else choose_winner(r,vals)
@@ -277,29 +297,31 @@ def ludo_roll(r,p,t):
  legal=ludo_legal(d,pid)
  if not legal:
   d['notice']=p['name']+' rolled '+str(roll)+' · no legal pawn. Next player.';ludo_advance(r,t);return
- d['ludo_phase']='move';d['deadline']=t+LUDO_TURN
+ d['ludo_phase']='move';d['deadline']=t+d.get('ludo_turn_duration',LUDO_TURN)
  d['notice']=p['name']+' rolled '+str(roll)+'. Choose a highlighted pawn.'
-def ludo_move(r,p,i,t):
+ if d.get('ludo_auto_single') and len(legal)==1:ludo_move(r,p,legal[0],t,automatic=True)
+def ludo_move(r,p,i,t,automatic=False):
  d=r['data'];pid=p['id'];roll=d['ludo_roll'];seat=d['ludo_seats'][pid];pawn=d['ludo_pawns'][pid]
  if i not in ludo_legal(d,pid) or d['ludo_phase']!='move':return
- old=pawn[i];n=0 if old<0 else old+roll;pawn[i]=n;captured=0
+ old=pawn[i];n=0 if old<0 else old+roll;pawn[i]=n;captured=0;victims=[]
  if n<=50:
   j=(seat*13+n)%52
   if j not in SAFE:
    for other,pts in d['ludo_pawns'].items():
     if other==pid or other not in r['players'] or (d.get('ludo_team_mode') and same_team(r,pid,other)):continue
     for k,q in enumerate(pts):
-     if 0<=q<=50 and (d['ludo_seats'][other]*13+q)%52==j:pts[k]=-1;captured+=1
+     if 0<=q<=50 and (d['ludo_seats'][other]*13+q)%52==j:pts[k]=-1;captured+=1;victims.append({'player':other,'pawn':k,'old':q})
  d['ludo_home'][pid]=ludo_count(d,pid)
- d['notice']=p['name']+' moved pawn '+str(i+1)+('. Captured '+str(captured)+'!' if captured else ' · home!' if n==GOAL else '.')
+ d['notice']=p['name']+(' auto-moved pawn ' if automatic else ' moved pawn ')+str(i+1)+('. Captured '+str(captured)+'!' if captured else ' · home!' if n==GOAL else '.')
  ludo_score(r)
- d['ludo_event']={'kind':'move','player':pid,'pawn':i,'old':old,'new':n,'captured':captured,'time':t}
+ d['ludo_event']={'kind':'move','player':pid,'pawn':i,'old':old,'new':n,'captured':captured,'victims':victims,'home':n==GOAL,'roll':roll,'automatic':automatic,'time':t}
  if d['ludo_home'][pid]==d['ludo_target']:
   if not d.get('ludo_team_mode') or all(ludo_count(d,id)==d['ludo_target'] for id in r['players'] if same_team(r,id,pid)):
    ludo_finish(r,pid);return
  # Six grants an extra roll. No stack blockade rule, safe stars prevent captures.
- if roll==6:d['notice']+=' Roll again!'
- ludo_advance(r,t,roll==6)
+ again=roll==6 or (captured>0 and d.get('ludo_capture_bonus'))
+ if again:d['notice']+=' Roll again!'
+ ludo_advance(r,t,again)
 def ludo_action(r,p,a,t):
  d=r['data'];pid=p['id']
  if d['turn']!=pid or t>d['deadline']:return
@@ -368,11 +390,19 @@ def public(r,p,d):
   d['can_play']=[c['id'] for c in d['hand'] if card_playable(d,c)] if d['turn']==pid and d['card_stage']=='play' else []
   d['card_draw_allowed']=d['turn']==pid and r['phase']=='playing' and d['card_stage']=='play'
   d['card_assist_used']=bool(d['card_assists'].get(pid));d.pop('card_assists',None)
-  d['card_assist_partners']=[id for id in r['players'] if id!=pid and pid in r['players'] and team_mode(r) and same_team(r,pid,id)] if d['card_draw_allowed'] else []
+  d['card_one_left']=[id for id,count in d['card_counts'].items() if count==1]
+  if d.get('card_event'):
+   d['card_event']['age']=max(0,round(t-d['card_event'].pop('time'),2))
+   if d['card_event']['age']>1.2:d['card_event']=None
+  d['card_assist_partners']=[id for id in r['players'] if id!=pid and pid in r['players'] and team_mode(r) and same_team(r,pid,id)] if d['card_draw_allowed'] and not d.get('card_pending_draw') else []
   d['top_card']=d['discard'][-1];d.pop('hands',None);d.pop('deck',None);d.pop('discard',None)
  elif r['mode']=='bingo':
   d['bingo_turn_left']=remaining;d['bingo_board']=d['boards'].get(pid,[]) if not p.get('display') else []
   d['bingo_count']=len(d['called']);d.pop('boards',None)
+  near=d.pop('bingo_near_private',{});d['bingo_near']=bool(d['bingo_board'] and r['phase']=='playing' and near.get(pid))
+  if d.get('bingo_event'):
+   d['bingo_event']['age']=max(0,round(t-d['bingo_event'].pop('time'),2))
+   if d['bingo_event']['age']>1.2:d['bingo_event']=None
  elif r['mode']=='ludo':
   d['ludo_turn_left']=remaining;d['ludo_legal']=ludo_legal(d,pid) if d['turn']==pid and d['ludo_phase']=='move' else []
   if d.get('ludo_event'):
