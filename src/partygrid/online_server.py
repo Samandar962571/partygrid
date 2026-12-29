@@ -4,17 +4,32 @@ from pathlib import Path
 from urllib.parse import urlparse
 from aiohttp import web, WSMsgType
 from . import engine as g,runtime,__version__
-from .assets import resolve_asset,mime
+from .assets import WEB_ROOT,resolve_asset,mime
 from .qrencoder import QRCode,QRErrorCorrectLevel
 from .access import AdmissionGuard,Limited
 
 LIMIT=80000
 MAX_STREAMS=96
+# Search metadata identifies the official hosted site, never a LAN/private host.
+PUBLIC_HOST='partygrid.onrender.com'
+def official_host(request):
+    # Render forwards the original Host header. Never derive sitemap/canonical
+    # URLs from an untrusted request Host or forwarded host header.
+    return request.host.lower() in (PUBLIC_HOST, PUBLIC_HOST+':443')
+
+async def robots(request):
+    if not official_host(request):
+        return web.Response(text='User-agent: *\nDisallow: /\n',content_type='text/plain')
+    return web.FileResponse(WEB_ROOT/'robots.txt',headers={'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-cache'})
+
+async def sitemap(request):
+    if not official_host(request):raise web.HTTPNotFound()
+    return web.FileResponse(WEB_ROOT/'sitemap.xml',headers={'Content-Type':'application/xml; charset=utf-8','Cache-Control':'no-cache'})
 SLOW_MODES={'cards','bingo','ludo','chess','memory','trivia','mines','draw','relay'}
 
 def dumps(obj):return json.dumps(obj,separators=(',',':'),ensure_ascii=False)
 def response(obj,status=200):
-    return web.Response(text=dumps(obj),content_type='application/json',headers={'Cache-Control':'no-store'},status=status)
+    return web.Response(text=dumps(obj),content_type='application/json',headers={'Cache-Control':'no-store','X-Robots-Tag':'noindex'},status=status)
 def apply(a,source=None):
     if not isinstance(a,dict):raise ValueError('Invalid request')
     with runtime.lock:return g.api(a,source=source)
@@ -74,11 +89,16 @@ async def qr(request):
     if len(url)>256 or parsed.scheme not in ('http','https') or not parsed.hostname or not parsed.query.startswith('room='):raise web.HTTPBadRequest()
     try:data=await asyncio.to_thread(make_qr,url)
     except Exception:raise web.HTTPBadRequest()
-    return web.Response(text=data,content_type='image/svg+xml',headers={'Cache-Control':'no-cache'})
+    return web.Response(text=data,content_type='image/svg+xml',headers={'Cache-Control':'no-cache','X-Robots-Tag':'noindex'})
 async def static(request):
     file=resolve_asset(request.path)
     if not file:raise web.HTTPNotFound()
-    return web.FileResponse(file,headers={'Content-Type':mime(file),'Cache-Control':'no-cache'})
+    headers={'Content-Type':mime(file),'Cache-Control':'no-cache'}
+    # Invite URLs can carry private room codes. Return normal HTML so the
+    # existing join flow works, but instruct crawlers not to index these URLs.
+    if file.suffix.lower()=='.html' and (request.query_string or not official_host(request)):
+        headers['X-Robots-Tag']='noindex'
+    return web.FileResponse(file,headers=headers)
 async def websocket(request):
     # Tokens travel in the first encrypted message, never in the URL.
     origin=request.headers.get('Origin','')
@@ -247,7 +267,7 @@ async def local_signal(request):
 def create_app():
     app=web.Application(client_max_size=LIMIT)
     app['streams']=set();app['stream_sources']={};app['local_signals']={};app['signal_clients']=set();app['signal_sources']={};app['signal_guard']=AdmissionGuard()
-    app.router.add_post('/api',api_post);app.router.add_get('/api/state',api_state);app.router.add_get('/api/catalog',catalog);app.router.add_get('/api/qr',qr);app.router.add_get('/health',health);app.router.add_get('/metrics',metrics);app.router.add_get('/ws',websocket);app.router.add_get('/local-signal',local_signal);app.router.add_get('/{tail:.*}',static)
+    app.router.add_post('/api',api_post);app.router.add_get('/api/state',api_state);app.router.add_get('/api/catalog',catalog);app.router.add_get('/api/qr',qr);app.router.add_get('/health',health);app.router.add_get('/metrics',metrics);app.router.add_get('/ws',websocket);app.router.add_get('/local-signal',local_signal);app.router.add_get('/robots.txt',robots);app.router.add_get('/sitemap.xml',sitemap);app.router.add_get('/{tail:.*}',static)
     return app
 def run():
     threading.Thread(target=runtime.loop,daemon=True).start()
