@@ -1,6 +1,6 @@
 # PartyGrid V14 🎮
 
-32 original multiplayer party games for phones, PCs and shared TVs. Play online private rooms through a hosted WebSocket service, or direct browser-to-browser Local Play using WebRTC on the same Wi-Fi. Optional standalone LAN host is retained.
+PartyGrid is a free, open-source collection of 32 original multiplayer browser games for friends on phones, PCs and shared TVs. Play online private rooms through a hosted WebSocket service, or direct browser-to-browser Local Play using WebRTC on the same Wi-Fi. Optional standalone LAN host is retained.
 
 <!-- partygrid-readme-top:start -->
 [![PartyGrid CI](https://github.com/Samandar962571/partygrid/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Samandar962571/partygrid/actions) · **MIT licensed** · **32 games**
@@ -13,7 +13,7 @@ No download or account setup is required to play in the browser. Create a privat
 ## Play
 - **Online:** open the hosted PartyGrid URL, choose Online Private Rooms, create or join a room.
 - **Local browser beta:** choose Local Wi-Fi Play. A modern browser automatically loads the Python game engine in a worker; friends join the local room code/QR over a direct WebRTC connection. Initial pairing needs internet, no manual Python or app installation, and the host tab stays open. Existing matches can continue if signaling goes offline. Guest-network isolation or browsers that cannot establish a direct connection may require Online Play.
-- **Shared screen:** select Shared screen before creating a room. Phones as controllers, private card hands and Bingo grids stay private. On an older TV use the legacy `/tv` online or LAN page; the browser-local engine needs a modern browser.
+- **Shared screen:** select Shared screen before creating a room. Phones as controllers, private card hands and Bingo grids stay private. On an older TV use the [TV host compatibility page](https://partygrid.onrender.com/tv) online or the legacy `/tv` LAN page; the browser-local engine needs a modern browser.
 
 <!-- partygrid-installers-v2:start -->
 ## Quick install — host your own LAN server

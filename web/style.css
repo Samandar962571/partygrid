@@ -413,3 +413,13 @@ body.playing #game #movement[hidden],body.playing #game #movement [hidden],body.
 /* V14 creative mode toolbar: purple studio, actual browser buttons kept accessible. */
 body.playing #game[data-mode="draw"] #interactive,body.playing #game[data-mode="relay"] #interactive{background:#30265b;border-radius:10px;padding:4px 6px}
 body.playing #game[data-mode="draw"] #interactive button,body.playing #game[data-mode="relay"] #interactive button{background:#473c72;color:#fff4dd;border-color:#9389bd}
+
+/* Public help content stays on the main catalogue, not the phone controller join view. */
+.partygrid-guide{margin-top:24px}
+.partygrid-guide p,.partygrid-guide li{color:var(--text);line-height:1.65}
+.partygrid-guide h3{margin:20px 0 8px;font-size:18px}
+.partygrid-guide ul{padding-left:22px}
+.partygrid-guide li{margin:8px 0}
+.partygrid-guide a{color:var(--cyan);text-decoration:underline;text-underline-offset:3px}
+.partygrid-guide .fine{color:var(--muted)}
+body.qr-join .partygrid-guide{display:none!important}

@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /api
+Disallow: /ws
+Disallow: /local-signal
+Disallow: /metrics
+Disallow: /health
+
+Sitemap: https://partygrid.onrender.com/sitemap.xml
