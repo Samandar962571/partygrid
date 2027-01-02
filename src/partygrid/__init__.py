@@ -1,2 +1,2 @@
 """PartyGrid: shared, transport-independent party arcade."""
-__version__ = "14.0.0"
+__version__ = "14.1.0"
