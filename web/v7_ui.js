@@ -116,5 +116,5 @@ function update(s){
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install-app').hidden=false});
 $('install-app').onclick=async()=>{if(installPrompt){await installPrompt.prompt();installPrompt=null;$('install-app').hidden=true}};
 if('serviceWorker'in navigator&&window.isSecureContext)navigator.serviceWorker.register('/sw.js').catch(()=>{});
-window.V7UI={update,tutorial};
+window.V7UI={update,tutorial,tapFeedback(){sound('tap');if(mobile)vibrate(10)}};
 })();
