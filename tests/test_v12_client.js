@@ -26,3 +26,12 @@ assert(!inputDue('0.00:0.00','1.00:0.00',10,42,120,true));
 assert(inputDue('1.00:0.00','0.00:0.00',1,42,120,false));
 assert(inputDue('1.00:0.00','1.00:0.00',120,42,120,true));
 console.log('V12 viewport fit/fill, contextual controls, delta reconstruction and input pacing PASS.');
+
+const {stickVector,firstGamepad}=require('../web/client_core.js');
+assert.deepEqual(stickVector(.02,.03),{x:0,y:0});
+const diagonal=stickVector(1,1,1.5);
+assert(Math.abs(Math.hypot(diagonal.x,diagonal.y)-1)<1e-9);
+assert.equal(diagonal.x,diagonal.y);
+assert.deepEqual(stickVector(NaN,1),{x:0,y:0});
+assert.equal(firstGamepad([null,{connected:false},{id:'second',connected:true}]).id,'second');
+console.log('Radial input and gamepad selection PASS.');

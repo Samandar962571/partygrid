@@ -8,7 +8,7 @@ const icons={tag:'💣',color:'🎨',kitchen:'🥪',golf:'⛳',party:'🏁',myst
 let catalog={},session=null,S=null,polling=false,lastInput='',keys=new Set(),direction=new Set(),drawing=null,localLines=[],drawPending=[],drawBusy=false,uiKey='',prevPhase='',selectedLayout='devices',avatar=store.get('pg-avatar')||'robot',homeFilter='all',lobbyFilter='all',lastQR='';
 let joystick={x:0,y:0},penColor='#243349',penWidth=6,displayPositions={},lastFrame=performance.now(),boardSignature='',lastDraw=0;
 let objectPositions={},renderKey='',stateVersion=0,interactionVersion=0,staticSource='',directTarget=null,longPress=null,showPicker=false,localCursor=null,aiming=false,cursor={x:W/2,y:H/2},cursorDirty=false,cursorBusy=false,inputBusy=false,inputQueue=null,inputSequence=0,frameRequested=true,controllerActive=false,layoutKey='';
-const mobile=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>1,nativeRatio=mobile?1:Math.min(1.35,window.devicePixelRatio||1);let ratio=nativeRatio,quality=store.get("pg-quality")||"auto",targetMs=16.7;
+const mobile=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>1,nativeRatio=Math.min(mobile?1.5:1.35,window.devicePixelRatio||1);let ratio=nativeRatio,quality=store.get("pg-quality")||"auto",targetMs=16.7;
 function setResolution(r,ms){ratio=r;targetMs=ms;window.PG_EFFECT_BUDGET=r>=.65&&ms<=33.3;const w=Math.round(W*ratio),h=Math.round(H*ratio);if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}ctx.setTransform(ratio,0,0,ratio,0,0);renderKey='';staticSource=''}
 function setQuality(v){quality=v;const q={potato:[.5,40],low:[.67,33.3],medium:[.85,22],high:[nativeRatio,16.7],auto:[mobile ? .8 : 1,16.7]}[v]||[1,22];setResolution(...q);store.set("pg-quality",v)}setQuality(quality);
 const params=new URLSearchParams(location.search),qrJoin=params.get('controller')==='1';
@@ -17,7 +17,7 @@ if(qrJoin){document.body.classList.add('qr-join');$('qrjoinbanner').hidden=false
 function putText(id,v){const e=$(id),n=String(v??'');if(e.textContent!==n)e.textContent=n}
 function putHTML(id,v){const e=$(id);if(e.dataset.rendered!==v){e.innerHTML=v;e.dataset.rendered=v}}
 function notice(s){putText('notice',s||'');putText('game-error',s||'');$('game-error').hidden=!s}
-function fitBoardSize(w,h){return PGCore.fitBoardSize(w,h,mobile&&window.innerWidth>window.innerHeight&&(store.get('pg-arena-fit')||'fill')==='fill')}
+function fitBoardSize(w,h){return PGCore.fitBoardSize(w,h,mobile&&window.innerWidth>window.innerHeight&&store.get('pg-arena-fit')==='fill')}
 // Android can report an old visual viewport during fullscreen/rotation. Never use a height larger than the layout viewport.
 function syncViewport(){const dims=[window.visualViewport?.height,window.innerHeight,document.documentElement.clientHeight].filter(h=>Number.isFinite(h)&&h>0);const h=Math.min(...dims);if(Number.isFinite(h))document.documentElement.style.setProperty('--pg-vh',Math.floor(h)+'px');fitCanvas()}
 let viewportSettle=0;
@@ -51,6 +51,7 @@ document.querySelectorAll('[data-layout]').forEach(b=>{
 });layout(params.get('host')==='tv'?'shared':'devices');
 let liveSocket=null,liveReady=false,livePing=0,liveSequence=0,livePending=new Map(),lastInputSend=0,streamRetry=0;
 async function req(a){
+ if(['input','cursor','action','draw_batch'].includes(a.op)&&S?.round_id)a={...a,round_id:S.round_id};
  if(session?.local)return window.PartyLocal.request(a);
  if(session&&liveReady&&liveSocket?.readyState===1&&!['create','join','spectate'].includes(a.op)){
   if(['input','cursor'].includes(a.op)){if(liveSocket.bufferedAmount<32000||a.op==='input'&&!a.dx&&!a.dy){liveSocket.send(JSON.stringify({type:'op',action:a}));return {ok:true}}throw Error('Connection busy')}
@@ -107,7 +108,13 @@ async function restoreSession(saved,seq){
   entering=true;try{session=await window.PartyLocal.join({op:'resume',code:saved.code,token:saved.token,id:saved.id});saveSession();poll()}catch(e){session=null;saveSession();notice(e.message)}finally{entering=false}
  }else if(params.get('local')!=='1'){session=saved;poll()}
 }
-function send(a){if(session)req(a).catch(e=>notice(e.message))}
+let lastTapFeedback=0;
+function send(a){
+ if(a.op==='action'&&!a.line&&S?.phase==='playing'){
+  const t=performance.now();if(t-lastTapFeedback>100){lastTapFeedback=t;sound('tap');if(mobile)vibrate(10)}
+ }
+ if(session)req(a).catch(e=>notice(e.message))
+}
 function view(v){for(const id of ['home','lobby','game'])$(id).hidden=id!==v;document.body.classList.toggle('playing',v==='game');document.body.classList.remove('show-game-info');$('game-info').setAttribute('aria-expanded','false');if(v!=='game'){window.V12FX?.reset();document.body.classList.remove('controller-mode','display-mode','precision-mode','private-controls');window.scrollTo?.(0,0)}else{window.scrollTo?.(0,0);requestAnimationFrame(syncViewport)}}
 async function leave(){if(session)try{await req({op:'leave'})}catch{}const wasLocal=session?.local;session=null;saveSession();if(wasLocal)window.PartyLocal?.close();if(liveSocket)try{liveSocket.close()}catch{}S=null;polling=false;prevPhase='';inputQueue=null;drawPending=[];cursorDirty=false;lastInput='';keys.clear();direction.clear();joystick={x:0,y:0};view('home');notice('');$('connection').textContent='LAN / PRIVATE ROOMS'}
 async function enterFullscreen(silent=false){try{if(isFullscreen())return true;const root=document.documentElement,request=root.requestFullscreen||root.webkitRequestFullscreen;if(!request){if(!silent)notice('Rotate to landscape. Use Install PartyGrid to hide browser chrome.');return false}await request.call(root);if(mobile)try{await screen.orientation?.lock?.('landscape')}catch{}syncViewport();return true}catch{if(!silent)notice('Your browser blocked fullscreen. Rotate manually or install PartyGrid.');return false}}
@@ -150,7 +157,7 @@ async function poll(){if(polling||!session)return;polling=true;const current=ses
  while(session===current){
   const useStream=typeof WebSocket!=='undefined'&&(location.protocol==='https:'||params.get('online')==='1');
   if(useStream&&performance.now()>=streamRetry){const established=await stream(current);streamRetry=established?performance.now()+3500:Number.POSITIVE_INFINITY;if(session!==current)break}
-  try{const ping=performance.now();let r=await fetch('/api/state?code='+encodeURIComponent(current.code),{cache:'no-store',headers:{'X-Party-Token':current.token}});let data=await r.json();
+  try{const ping=performance.now();let r=await fetch('/api/state?'+(Object.keys(catalog).length?'compact=1&':'')+'code='+encodeURIComponent(current.code),{cache:'no-store',headers:{'X-Party-Token':current.token}});let data=await r.json();
    if(session!==current)break;
    if(!r.ok){if(r.status===404){await leave();notice('Room expired. Join again.');break}throw Error(data.error||'Server error')}
    receiveState(data,performance.now()-ping)
@@ -258,7 +265,8 @@ function controls(m,d,me){
      let chosen=store.get('pg-card-color')||'red';const pick=document.createElement('select');pick.setAttribute('aria-label','Wild card color');pick.innerHTML=['red','yellow','green','blue'].map(c=>'<option value="'+c+'">'+c.toUpperCase()+'</option>').join('');pick.value=chosen;pick.onchange=()=>{chosen=pick.value;store.set('pg-card-color',chosen)};
      if(!S.controller&&(d.hand||[]).length<=16&&!d.card_assist_partners?.length){if(!d.hand?.some(c=>c.color==='wild'))return;const label=document.createElement('label');label.className='wild-picker';label.textContent='Wild color ';label.append(pick);box.append(label);return}
      const top=document.createElement('p');top.textContent='Top: '+(d.top_card?.color||'')+' '+(d.top_card?.rank??'')+' · Match '+(d.active_color||'');wrap.append(top,pick);
-     for(const c of d.hand||[]){const b=tile(String(c.rank).toUpperCase(),{kind:'play',card:c.id},!own||!(d.can_play||[]).includes(c.id),'v8-card v8-'+c.color);b.onclick=()=>send({op:'action',kind:'play',card:c.id,color:chosen})}
+     for(const c of d.hand||[]){const symbol=({red:'◆',yellow:'★',green:'●',blue:'▲',wild:'✦'})[c.color]||'';
+       const b=tile(symbol+' '+String(c.rank).toUpperCase(),{kind:'play',card:c.id},!own||!(d.can_play||[]).includes(c.id),'v8-card v8-'+c.color);b.setAttribute('aria-label',c.color+' '+c.rank);b.onclick=()=>send({op:'action',kind:'play',card:c.id,color:chosen})}
      tile(d.card_pending_draw?'DRAW '+d.card_pending_draw:'DRAW',{kind:'draw'},!d.card_draw_allowed,'v8-draw');
      if(own&&!d.card_assist_used&&d.card_assist_partners?.length&&(d.hand||[]).length>1){
        const partner=document.createElement('select'),card=document.createElement('select'),pass=document.createElement('button');
@@ -285,7 +293,7 @@ function controls(m,d,me){
   else if(!d.draw_offer)button('Offer draw',{kind:'offer_draw'});
   const resign=document.createElement('button');resign.textContent='Resign';resign.onclick=()=>{if(confirm('Resign this game?'))send({op:'action',kind:'resign'})};box.append(resign);
  }
- if(m==='party'&&d.stage===2&&d.show_until<=0){['🟢 Green','🟣 Purple','🟡 Yellow','🔵 Blue'].forEach((v,i)=>button(v,{button:i}))}
+ if(m==='party'&&d.stage===2&&d.show_until<=0){['● Green','◆ Purple','★ Yellow','▲ Blue'].forEach((v,i)=>button(v,{button:i}))}
  if(m==='mystery'&&d.voting&&!d.voted)S.players.forEach(p=>button('Vote '+p.name,{vote:p.id}));
  if(['draw','relay'].includes(m)){
   if(d.drawer===S.you){
@@ -331,6 +339,8 @@ function drawBoard(t=performance.now()){
  function interp(obj,key){if(!obj)return obj;let q=objectPositions[key];if(!q||Math.hypot(obj.x-q.x,obj.y-q.y)>170)q=objectPositions[key]={x:obj.x,y:obj.y};else{q.x+=(obj.x-q.x)*ease;q.y+=(obj.y-q.y)*ease}return {...obj,x:q.x,y:q.y}}
  let scene=S;
  if(S.mode==='soccer')scene={...S,data:{...S.data,ball:interp(S.data.ball,'football')}};
+ if(S.mode==='volley')scene={...S,data:{...S.data,ball:interp(S.data.ball,'volley-ball')}};
+ if(S.mode==='bump')scene={...S,data:{...S.data,bumpers:(S.data.bumpers||[]).map(b=>interp(b,'bumper-'+b.id))}};
  if(S.mode==='hockey')scene={...S,data:{...S.data,puck:interp(S.data.puck,'puck')}};
  if(S.mode==='pool')scene={...S,data:{...S.data,balls:(S.data.balls||[]).map(b=>b.pocketed?b:interp(b,'ball-'+b.n))}};
  // Don't repaint a static chess board or completed sketch hundreds of times per second.
@@ -342,16 +352,16 @@ function drawBoard(t=performance.now()){
  }
  const ext=extension(S.mode),art=store.get('pg-visual-style')==='classic'?null:window.PGVisualRenderers?.[S.mode];scene={...scene,localCursor};if(art?.draw)art.draw(ctx,scene,displayPositions,t/1000,localLines);else if(S.mode==='tag'||(S.mode==='party'&&S.data.stage===0))PlatformArt.draw(ctx,scene,displayPositions,t/1000);else if(ext?.draw)ext.draw(ctx,scene,displayPositions,t/1000,localLines);else PartyArt.draw(ctx,scene,displayPositions,t/1000,localLines);if(!replayStart)window.V13Juice?.draw(ctx,S,displayPositions,t);drawCursors();
 }
-let perfAvg=0,perfFrames=0,replayFrames=[],replayRound='',replayStart=0;function rememberReplay(data){if(data.controller)return;if(data.round_id!==replayRound){replayRound=data.round_id;replayFrames=[];replayStart=0}if(data.phase==='playing'){const now=performance.now();if(!replayFrames.length||now-replayFrames.at(-1).at>=110)replayFrames.push({at:now,state:data});while(replayFrames.length>1&&performance.now()-replayFrames[0].at>5500)replayFrames.shift()}}$('replay').onclick=()=>{if(replayFrames.length>1){replayStart=performance.now();$('postgame').hidden=true}};function frame(t){if(!document.hidden&&t-lastDraw+1>=targetMs){lastDraw=t;const begin=performance.now();try{if(replayStart&&S?.phase==='results'){const live=S,elapsed=t-replayStart,first=replayFrames[0]?.at||0,chosen=[...replayFrames].reverse().find(f=>f.at-first<=elapsed)||replayFrames[0];if(elapsed>5500||!chosen){replayStart=0;render()}else{S=chosen.state;try{drawBoard(t);ctx.save();ctx.fillStyle='#15243b';ctx.fillRect(8,8,110,26);ctx.fillStyle='#fff';ctx.font='bold 16px Arial';ctx.fillText('REPLAY',17,27);ctx.restore()}finally{S=live}}}else drawBoard(t)}catch(e){console.error(e)}if(S?.phase==='playing'&&!S.controller){perfAvg=perfAvg*.9+(performance.now()-begin)*.1;perfFrames++;if(quality==='auto'&&perfFrames%90===0){if(perfAvg>targetMs*.65){setResolution(Math.max(.5,ratio*.85),targetMs<25?targetMs:33.3);if(ratio<=.62&&perfAvg>11)targetMs=33.3}else if(perfAvg<6&&targetMs>20){targetMs=16.7}}}}requestAnimationFrame(frame)}requestAnimationFrame(frame);
+let perfAvg=0,perfFrames=0,replayFrames=[],replayRound='',replayStart=0;function rememberReplay(data){if(data.controller)return;if(data.round_id!==replayRound){replayRound=data.round_id;replayFrames=[];replayStart=0}if(data.phase==='playing'){const now=performance.now();if(!replayFrames.length||now-replayFrames.at(-1).at>=110)replayFrames.push({at:now,state:data});while(replayFrames.length>1&&performance.now()-replayFrames[0].at>5500)replayFrames.shift()}}$('replay').onclick=()=>{if(replayFrames.length>1){replayStart=performance.now();$('postgame').hidden=true}};function frame(t){if(!document.hidden&&(targetMs<=17||t-lastDraw+1>=targetMs)){lastDraw=t;const begin=performance.now();try{if(replayStart&&S?.phase==='results'){const live=S,elapsed=t-replayStart,first=replayFrames[0]?.at||0,chosen=[...replayFrames].reverse().find(f=>f.at-first<=elapsed)||replayFrames[0];if(elapsed>5500||!chosen){replayStart=0;render()}else{S=chosen.state;try{drawBoard(t);ctx.save();ctx.fillStyle='#15243b';ctx.fillRect(8,8,110,26);ctx.fillStyle='#fff';ctx.font='bold 16px Arial';ctx.fillText('REPLAY',17,27);ctx.restore()}finally{S=live}}}else drawBoard(t)}catch(e){console.error(e)}if(S?.phase==='playing'&&!S.controller){perfAvg=perfAvg*.9+(performance.now()-begin)*.1;perfFrames++;if(quality==='auto'&&perfFrames%90===0){if(perfAvg>targetMs*.65){setResolution(Math.max(.5,ratio*.85),targetMs<25?targetMs:33.3);if(ratio<=.62&&perfAvg>11)targetMs=33.3}else if(perfAvg<6&&targetMs>20){targetMs=16.7}}}}requestAnimationFrame(frame)}requestAnimationFrame(frame);
 async function flushInput(){if(inputBusy||!inputQueue||!session)return;inputBusy=true;try{while(inputQueue&&session){let a=inputQueue;inputQueue=null;try{await req(a)}catch{}}}finally{inputBusy=false}}
 function input(){if(!S||S.display||S.spectator||S.phase!=='playing'||!['move','moveAction'].includes(catalog[S.mode]?.[5]))return;
- let gp=navigator.getGamepads?.()?.[0],has=(...list)=>list.some(k=>keys.has(k)||direction.has(k)),dx=+has('d','ArrowRight','right')- +has('a','ArrowLeft','left')+joystick.x+(Math.abs(gp?.axes?.[0]||0)>.15?gp.axes[0]:0),dy=+has('s','ArrowDown','down')- +has('w','ArrowUp','up')+joystick.y+(Math.abs(gp?.axes?.[1]||0)>.15?gp.axes[1]:0);dx=Math.max(-1,Math.min(1,dx));dy=Math.max(-1,Math.min(1,dy));
+ let gp=PGCore.firstGamepad(navigator.getGamepads?.()),has=(...list)=>list.some(k=>keys.has(k)||direction.has(k)),dx=+has('d','ArrowRight','right')- +has('a','ArrowLeft','left')+joystick.x+(Math.abs(gp?.axes?.[0]||0)>.15?gp.axes[0]:0),dy=+has('s','ArrowDown','down')- +has('w','ArrowUp','up')+joystick.y+(Math.abs(gp?.axes?.[1]||0)>.15?gp.axes[1]:0);({x:dx,y:dy}=PGCore.stickVector(dx,dy,1,0));
  if(directTarget&&S.mode==='hockey'&&!S.controller){const p=S.players.find(p=>p.id===S.you);if(p){const tx=directTarget.x-p.x,ty=directTarget.y-p.y,dist=Math.hypot(tx,ty),n=Math.max(24,dist);dx=tx/n;dy=ty/n}}
  dx=Math.round(dx*40)/40;dy=Math.round(dy*40)/40;if(Object.is(dx,-0))dx=0;if(Object.is(dy,-0))dy=0;
  const k=dx.toFixed(2)+':'+dy.toFixed(2);
  const t=performance.now(),min=session?.local?35:liveReady?42:85,period=session?.local?95:liveReady?120:160;if(PGCore.inputDue(lastInput,k,t-lastInputSend,min,period,!!(dx||dy))){lastInput=k;lastInputSend=t;inputQueue={op:'input',dx,dy,seq:++inputSequence};flushInput()}
 }
-let gpAction=false,gpJump=false;setInterval(()=>{input();const g=navigator.getGamepads?.()?.[0];if(!g||!S||S.display||S.phase!=='playing')return;let a=!!g.buttons?.[1]?.pressed,j=!!g.buttons?.[0]?.pressed;if(a&&!gpAction)send({op:'action',kind:platformMode()?'dash':'action'});if(j&&!gpJump)send({op:'action',kind:platformMode()?'jump':'action'});gpAction=a;gpJump=j},34);
+let gpAction=false,gpJump=false;setInterval(()=>{input();const g=PGCore.firstGamepad(navigator.getGamepads?.());if(!g||!S||S.display||S.phase!=='playing')return;let a=!!g.buttons?.[1]?.pressed,j=!!g.buttons?.[0]?.pressed;if(a&&!gpAction)send({op:'action',kind:platformMode()?'dash':'action'});if(j&&!gpJump)send({op:'action',kind:platformMode()?'jump':'action'});gpAction=a;gpJump=j},34);
 window.addEventListener('keydown',e=>{if(['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)||$('settings-dialog').open||!S||S.display||S.phase!=='playing')return;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();keys.add(e.key.length===1?e.key.toLowerCase():e.key);if(e.key===' '&&!e.repeat&&catalog[S.mode]?.[5]==='moveAction')send({op:'action',kind:(S.mode==='tag'||(S.mode==='party'&&S.data.stage===0))?'jump':'action'});if(e.key==='Shift'&&!e.repeat&&(S.mode==='tag'||(S.mode==='party'&&S.data.stage===0)))send({op:'action',kind:'dash'})});
 window.addEventListener('keydown',e=>{if(S?.phase==='playing'&&S.mode==='stack'&&!S.display&&e.key==='Shift'&&!e.repeat&&!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))send({op:'action',kind:'drop'})});$('stack-drop').onpointerdown=e=>{e.preventDefault();send({op:'action',kind:'drop'})};$('stack-drop').onclick=e=>{if(e.detail===0)send({op:'action',kind:'drop'})};
 window.addEventListener('keyup',e=>keys.delete(e.key.length===1?e.key.toLowerCase():e.key));
@@ -364,7 +374,13 @@ $('action').onpointerdown=e=>{e.preventDefault();if(!$('action').disabled)send({
 $('jump').onpointerdown=e=>{e.preventDefault();if(!$('jump').disabled)send({op:'action',kind:'jump'})};$('jump').onkeydown=e=>{if(e.key==='Enter'&&!e.repeat)send({op:'action',kind:'jump'})};
 
 const joy=$('joystick'),stick=$('stick');
-function moveJoystick(e){const b=joy.getBoundingClientRect();let x=(e.clientX-(b.left+b.width/2))/(b.width*.33),y=(e.clientY-(b.top+b.height/2))/(b.height*.33),n=Math.max(1,Math.hypot(x,y));x/=n;y/=n;const sens=Number(store.get('pg-sensitivity'))||1;x=Math.max(-1,Math.min(1,x*sens));y=Math.max(-1,Math.min(1,y*sens));joystick={x:Math.abs(x)<.11?0:x,y:Math.abs(y)<.11?0:y};stick.style.transform='translate(calc(-50% + '+(x*b.width*.29)+'px),calc(-50% + '+(y*b.height*.29)+'px))';input()}
+function moveJoystick(e){
+ const b=joy.getBoundingClientRect();if(!b.width||!b.height)return;
+ const x=(e.clientX-(b.left+b.width/2))/(b.width*.33),y=(e.clientY-(b.top+b.height/2))/(b.height*.33);
+ const n=Math.max(1,Math.hypot(x,y)),sens=Number(store.get('pg-sensitivity'))||1;
+ joystick=PGCore.stickVector(x,y,sens);
+ stick.style.transform='translate(calc(-50% + '+(x/n*b.width*.29)+'px),calc(-50% + '+(y/n*b.height*.29)+'px))';input()
+}
 joy.onpointerdown=e=>{e.preventDefault();joy.setPointerCapture(e.pointerId);moveJoystick(e)};joy.onpointermove=e=>{if(joy.hasPointerCapture(e.pointerId))moveJoystick(e)};joy.onpointerup=joy.onpointercancel=joy.onlostpointercapture=()=>{joystick={x:0,y:0};stick.style.transform='translate(-50%,-50%)';input()};
 function rawCoords(e,el){const b=el.getBoundingClientRect();return [Math.max(0,Math.min(W,(e.clientX-b.left)/Math.max(1,b.width)*W)),Math.max(0,Math.min(H,(e.clientY-b.top)/Math.max(1,b.height)*H))]}
 function drawFrameActive(){return S?.mode==='draw'&&store.get('pg-visual-style')!=='classic'&&window.PGDrawFrame}

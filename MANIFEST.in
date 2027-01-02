@@ -1,0 +1,3 @@
+include LICENSE QR-LICENSE.txt
+recursive-include web *.html *.css *.js *.mjs *.png *.webp *.jpg *.jpeg *.svg *.ico *.json *.webmanifest *.woff2 *.txt *.xml
+include web/local-engine.zip

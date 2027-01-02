@@ -18,32 +18,44 @@ def init(r):
     r.setdefault('afk_skip',False)
     r.setdefault('content_packs',{})
 def settings(r,a):
-    init(r)
+    from .registry import REGISTRY
     mode=a.get('game')
-    if isinstance(mode,str) and len(mode)<30:
-        allowed={'map','powerups','laps','goalLimit','duration','difficulty','pack','rounds','pattern','quick','turnTime','hints'}
-        raw=a.get('settings',{});raw=raw if isinstance(raw,dict) else {};conf={k:v for k,v in raw.items() if k in allowed and isinstance(v,(str,int,bool)) }
-        if 'difficulty' in conf and conf['difficulty'] not in ('easy','normal','hard'):conf.pop('difficulty',None)
-        if 'rounds' in conf and (type(conf['rounds']) is not int or not 1<=conf['rounds']<=5):conf.pop('rounds',None)
-        if 'turnTime' in conf and (type(conf['turnTime']) is not int or not (8<=conf['turnTime']<=30 or (mode=='pool' and conf['turnTime']==0))):conf.pop('turnTime',None)
-        if 'pattern' in conf and conf['pattern'] not in ('lines','one-line','two-lines','corners','full-house'):conf.pop('pattern',None)
-        if 'quick' in conf and type(conf['quick']) is not bool:conf.pop('quick',None)
-        if 'hints' in conf and type(conf['hints']) is not bool:conf.pop('hints',None)
-        if conf.get('pack') not in ('general','tech','desi','anime','custom'):conf.pop('pack',None)
-        if conf.get('pack')=='custom' and mode not in r['content_packs']:raise ValueError('Upload a custom pack first')
-        # New rules only accept expected types/values for the selected game.
-        for key,values in V13_OPTIONS.get(mode,{}).items():
-            if key not in raw:continue
-            value=raw[key]
-            if values=='bool':
-                if type(value) is bool:conf[key]=value
-            elif any(type(value) is type(option) and value==option for option in values):conf[key]=value
-        if 'map' in conf and mode in V13_MAPS and conf['map'] not in V13_MAPS[mode]:conf.pop('map',None)
-        r['game_config'].setdefault(mode,{}).update(conf)
-    if 'ready_required' in a:r['ready_required']=bool(a['ready_required'])
-    if 'team_shuffle' in a:r['team_shuffle']=bool(a['team_shuffle'])
-    if 'afk_skip' in a:r['afk_skip']=bool(a['afk_skip'])
-    if a.get('bot_level') in ('easy','normal','hard'):r['bot_level']=a['bot_level']
+    raw=a.get('settings',{})
+    if mode is not None and (not isinstance(mode,str) or mode not in REGISTRY.modes):
+        raise ValueError('Unknown game')
+    if not isinstance(raw,dict) or (raw and mode is None):
+        raise ValueError('Invalid game settings')
+    conf={}
+    if mode is not None:
+        maps=V13_MAPS.get(mode,['classic'])
+        schema={'map':maps,'powerups':'bool','laps':[1,2,3,5] if mode=='race' else [2,3,5],
+                'goalLimit':[3,5,7,11] if mode=='volley' else [3,5,7],
+                'duration':[0,30,50,60,75,90,120]}
+        if mode in ('trivia','relay','draw','mystery'):schema['pack']=['general','tech','desi','anime','custom']
+        if mode in ('trivia','mines','pulse','hockey','kitchen'):schema['difficulty']=['easy','normal','hard']
+        if mode=='cards':schema['rounds']=[1,2,3,5]
+        if mode=='bingo':schema['pattern']=['lines','one-line','two-lines','corners','full-house']
+        if mode=='ludo':schema['quick']='bool'
+        schema.update(V13_OPTIONS.get(mode,{}))
+        for key,value in raw.items():
+            if key not in schema:raise ValueError('Unknown setting: '+str(key)[:40])
+            options=schema[key]
+            valid=type(value) is bool if options=='bool' else any(type(value) is type(v) and value==v for v in options)
+            if not valid:raise ValueError('Invalid setting: '+key)
+            conf[key]=value
+        if conf.get('pack')=='custom' and mode not in r.get('content_packs',{}):
+            raise ValueError('Upload a custom pack first')
+    flags={}
+    for key in ('ready_required','team_shuffle','afk_skip'):
+        if key in a:
+            if type(a[key]) is not bool:raise ValueError('Invalid setting: '+key)
+            flags[key]=a[key]
+    if 'bot_level' in a:
+        if a['bot_level'] not in ('easy','normal','hard'):raise ValueError('Invalid bot difficulty')
+        flags['bot_level']=a['bot_level']
+    init(r)
+    if mode is not None:r['game_config'].setdefault(mode,{}).update(conf)
+    r.update(flags)
 def add_chat(r,p,a,t):
     init(r)
     if p['id'] in r['muted']:raise ValueError('Host muted your chat')

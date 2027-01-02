@@ -83,3 +83,32 @@ class AdmissionGuard:
         self.source_failures.record(source, t)
         if room_exists:
             self.room_failures.record(code, t)
+
+class TrafficBudget:
+    """Bounded, thread-safe token buckets for HTTP fallback traffic."""
+    def __init__(self, max_keys=8192):
+        import threading
+        self.lock=threading.Lock()
+        self.buckets=OrderedDict()
+        self.max_keys=max_keys
+
+    def allow(self, source, token='', kind='action', now=None):
+        import hashlib,time
+        t=time.monotonic() if now is None else now
+        # Do not retain bearer tokens in the limiter.
+        digest=hashlib.sha256(token.encode()).digest()[:16] if isinstance(token,str) and len(token)<=128 and token else None
+        limits=[(('source',source),1000.,3000.)]
+        if digest:
+            rate,burst=(60.,600.) if kind=='state' else (90.,120.)
+            limits.append(((kind,digest),rate,burst))
+        with self.lock:
+            updates=[]
+            for key,rate,burst in limits:
+                balance,last=self.buckets.get(key,(burst,t))
+                balance=min(burst,balance+max(0,t-last)*rate)
+                if balance<1:return False
+                updates.append((key,balance-1,t))
+            for key,balance,stamp in updates:
+                self.buckets.pop(key,None);self.buckets[key]=(balance,stamp)
+            while len(self.buckets)>self.max_keys:self.buckets.popitem(last=False)
+        return True
