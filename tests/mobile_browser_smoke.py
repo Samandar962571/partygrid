@@ -59,6 +59,7 @@ try:
   page.locator('#game-settings').click();page.locator('#arena-fit').select_option('fit');page.locator('#settings-close').click();page.wait_for_timeout(180)
   bounds=page.locator('#board').bounding_box();assert abs(bounds['width']/bounds['height']-960/540)<.04,bounds
   page.locator('#game-settings').click();page.locator('#arena-fit').select_option('fill');page.locator('#settings-close').click();state_mode('tag','fill')
+  page.locator('#game-settings').click();page.locator('#arena-fit').select_option('fit');page.locator('#settings-close').click();state_mode('tag')
   # joystick and action buttons are reachable and within screen.
   j=page.locator('#joystick').bounding_box();assert j and j['x']>=0 and j['y']+j['height']<=size['viewport'][1]+2
   page.touchscreen.tap(j['x']+j['width']*.75,j['y']+j['height']*.5)
