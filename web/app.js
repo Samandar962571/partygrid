@@ -111,7 +111,7 @@ async function restoreSession(saved,seq){
 let lastTapFeedback=0;
 function send(a){
  if(a.op==='action'&&!a.line&&S?.phase==='playing'){
-  const t=performance.now();if(t-lastTapFeedback>100){lastTapFeedback=t;sound('tap');if(mobile)vibrate(10)}
+  const t=performance.now();if(t-lastTapFeedback>100){lastTapFeedback=t;try{window.V7UI?.tapFeedback?.()}catch{}}
  }
  if(session)req(a).catch(e=>notice(e.message))
 }
