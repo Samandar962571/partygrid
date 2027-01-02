@@ -16,7 +16,7 @@ function request(method,path,body,cb){
  x.onerror=function(){cb('Connection interrupted')};
  try{x.send(body?JSON.stringify(body):null)}catch(e){cb('TV browser could not connect')}
 }
-function post(a,cb){request('POST','/api',copy(copy({},session||{}),a),function(err,data){if(err)error(err);if(cb)cb(err,data)})}
+function post(a,cb){if(S&&S.round_id&&['input','cursor','action','draw_batch'].indexOf(a.op)!==-1)a=copy(copy({},a),{round_id:S.round_id});request('POST','/api',copy(copy({},session||{}),a),function(err,data){if(err)error(err);if(cb)cb(err,data)})}
 function create(){
  if(session||loading)return;loading=true;error('');$('create').disabled=true;text('setupstatus','Creating your private TV room…');
  post({op:'create',name:'TV Host',layout:'shared',avatar:'robot',password:$('tv-password').value},function(err,data){
@@ -86,7 +86,7 @@ function tvStream(){
 function poll(){
  if(!session||closed)return;
  if(window.WebSocket&&location.protocol==='https:'&&Date.now()>=tvRetryAt){tvStream();return}
- var began=Date.now();request('GET','/api/state?view=tv&code='+encodeURIComponent(session.code),null,function(err,data){
+ var began=Date.now();request('GET','/api/state?view=tv&'+(Object.keys(catalog).length?'compact=1&':'')+'code='+encodeURIComponent(session.code),null,function(err,data){
   if(!session||closed)return;if(err){error(err);window.setTimeout(poll,800);return}
   error('');S=data;if(data.catalog)catalog=data.catalog;if(data.bot_modes)botModes=data.bot_modes;render();lastPoll=Date.now()-began;window.setTimeout(poll,S.phase==='playing'?(('cards bingo ludo chess'.indexOf(S.mode)>=0)?Math.max(90,180-lastPoll):Math.max(45,100-lastPoll)):250)
  })

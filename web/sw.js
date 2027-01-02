@@ -2,7 +2,7 @@
 'use strict';
 
 var CACHE_PREFIX = 'partygrid-static-v12-';
-var CACHE_NAME = 'partygrid-static-v12-1beaedb1b9cc4237';
+var CACHE_NAME = 'partygrid-static-v12-2f5896b73b832ec1';
 var SHELL = ['/', '/tv'];
 var STATIC_ASSETS = [
   '/style.css', '/tv.css', '/app.js', '/client_core.js', '/party_fx.js', '/party_fx.css', '/tv.js', '/v7_ui.js',

@@ -1,6 +1,6 @@
 """V5 controller-only contract and network integration tests."""
 from _helpers import free_port
-import json,os,subprocess,sys,time,urllib.request,urllib.parse
+import json,os,subprocess,sys,time,urllib.request,urllib.parse,urllib.error
 PORT=free_port();BASE='http://127.0.0.1:'+PORT
 proc=subprocess.Popen([sys.executable,'server.py'],env={**os.environ,'PORT':PORT},stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
 def post(*,session=None,**a):
@@ -71,7 +71,9 @@ try:
     post(session=host,op='start',mode='mystery')
     assert 'clues' not in state(c)['data'];assert state(host)['data']['role']=='Audience';assert state(c)['data']['role'] in ('Saboteur','Detective')
     post(session=host,op='leave')
-    assert state(a)['controller'] and state(a)['phase']=='results' and state(a)['layout']=='shared'
+    try:state(a)
+    except urllib.error.HTTPError as e:assert e.code==404
+    else:raise AssertionError('Shared room must close when its display leaves')
     print('PASS: controller-only payloads, cursor, precision games, drawing batches, ordered movement, display disconnect')
 finally:
     proc.terminate();proc.wait(timeout=5)

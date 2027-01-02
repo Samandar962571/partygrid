@@ -2,15 +2,19 @@ from partygrid import engine as g
 from partygrid import room_features as rf
 
 def test_v13_strict_modes_and_types():
-    r={};rf.settings(r,{'game':'ludo','settings':{'captureBonus':True,'autoSingle':1,'turnTime':15,'animationSpeed':'fast','chessClock':60,'map':'mithai'}})
+    import pytest
+    r={}
+    with pytest.raises(ValueError):
+        rf.settings(r,{'game':'ludo','settings':{'captureBonus':True,'autoSingle':1,'chessClock':60}})
+    assert not r
+    rf.settings(r,{'game':'ludo','settings':{'captureBonus':True,'autoSingle':True,'turnTime':15,'animationSpeed':'fast','map':'mithai'}})
     cfg=r['game_config']['ludo'];assert cfg['captureBonus'] is True and cfg['animationSpeed']=='fast' and cfg['turnTime']==15 and cfg['map']=='mithai'
-    assert 'autoSingle' not in cfg and 'chessClock' not in cfg
-    rf.settings(r,{'game':'pool','settings':{'turnTime':0,'hints':False}});assert r['game_config']['pool']=={'turnTime':0,'hints':False}
+    rf.settings(r,{'game':'pool','settings':{'turnTime':0,'hints':False}})
     rf.settings(r,{'game':'trivia','settings':{'questions':12,'answer_seconds':9,'category':'science','lifeline':True}})
-    assert r['game_config']['trivia']=={'questions':12,'answer_seconds':9,'category':'science','lifeline':True}
-    rf.settings(r,{'game':'trivia','settings':{'questions':True,'answer_seconds':500,'category':'nonsense','lifeline':5}})
+    with pytest.raises(ValueError):
+        rf.settings(r,{'game':'trivia','settings':{'questions':True,'answer_seconds':500,'category':'nonsense','lifeline':5}})
     assert r['game_config']['trivia']['questions']==12 and r['game_config']['trivia']['answer_seconds']==9
-    rf.settings(r,{'game':'color','settings':{'map':'not-a-map'}});assert 'map' not in r['game_config']['color']
+    with pytest.raises(ValueError):rf.settings(r,{'game':'color','settings':{'map':'not-a-map'}})
 
 def test_host_only_v13_options():
     g.rooms.clear();g.ADMISSION.reset()

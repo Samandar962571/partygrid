@@ -30,6 +30,13 @@ def metrics():
     samples=sorted(_tick_samples);n=len(samples)
     return {**_metric_counts,'active_rooms':len(rooms),'playing_rooms':sum(r.get('phase')=='playing' for r in rooms.values()),'admission_rejected':ADMISSION.rejected,'tick_avg_ms':round(sum(samples)/n,3) if n else 0,'tick_p95_ms':round(samples[min(n-1,int(n*.95))],3) if n else 0,'tick_sample_count':n}
 def code():return ''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(6))
+def unique_name(r,name):
+    used={p['name'].casefold() for p in list(r['players'].values())+list(r.get('spectators',{}).values())+([r['display']] if r.get('display') else [])}
+    if name.casefold() not in used:return name
+    for n in range(2,100):
+        suffix=f' ({n})';candidate=name[:20-len(suffix)]+suffix
+        if candidate.casefold() not in used:return candidate
+    raise ValueError('Choose another nickname')
 def player(name,color,avatar='robot',display=False):return dict(id=secrets.token_hex(4),token=secrets.token_urlsafe(24),name=name,color=color,x=0,y=0,dx=0,dy=0,last=now(),last_input=0,score=0,alive=True,carry=None,action=False,avatar=avatar,display=display,team=0)
 def auth(r,token):
     if not r or not isinstance(token,str) or not token.isascii() or len(token)>128:return None
@@ -136,8 +143,10 @@ def finalize(r):
     r['awards']=match_awards(r,ps)
     if ps:
         high=max(p['score'] for p in ps)
+        team_scores=[sum(p['score'] for p in ps if p['team']==team) for team in (0,1)] if r.get('format')=='teams' else None
         for p in ps:
-            p['matches']=p.get('matches',0)+1;p['wins']=p.get('wins',0)+int(p['score']==high and sum(q['score']==high for q in ps)==1)
+            won=(team_scores[p['team']]>team_scores[1-p['team']]) if team_scores else (p['score']==high and sum(q['score']==high for q in ps)==1)
+            p['matches']=p.get('matches',0)+1;p['wins']=p.get('wins',0)+int(won)
         r['mvp']=[p['id'] for p in ps if p['score']==high]
         r['votes']={}
         r.pop('_night_ballot_for',None)
@@ -187,7 +196,7 @@ def tick(r,dt,t):
                 p['bot_next']=t+{'easy':.34,'normal':.18,'hard':.10}.get(r.get('bot_level'),.18);p['last_input']=t;REGISTRY[mode].bot_step(r,p,t)
             elif not hasattr(REGISTRY[mode],'bot_step'):v7_room.bot_tick(r,p,t,action)
         if t-p['last_input']>0.65:p['dx']=p['dy']=0
-    REGISTRY[mode].tick(r,dt,t)
+    if r['phase']=='playing':REGISTRY[mode].tick(r,dt,t)
 def snapshot(r,p):
     t=now()
     d=deepcopy(r['data'])
@@ -242,19 +251,54 @@ def transport_state(code,token,view='',initial=False):
     if view=='tv':s.pop('chat',None);s.pop('votes',None)
     return s
 
+def remove_member(r,p,reason='left'):
+    """A permanent departure aborts an active round, never awards partial scores.
+    Shared-screen hosts own the screen: closing it closes the room.
+    """
+    finalize(r)
+    pid=p['id']
+    if p.get('display') and not p.get('spectator'):
+        rooms.pop(r['code'],None)
+        return False
+    if p.get('spectator'):
+        r.get('spectators',{}).pop(pid,None)
+    else:
+        if r['phase']=='playing':
+            tournament=r.get('tournament')
+            if tournament:
+                tournament['round']=len(tournament.get('history',[]))
+            r.update(phase='lobby',data={},until=0,message='A player left. The round was cancelled.',scored=False,
+                     team_result=None,awards=[],mvp=[],recover_pending=bool(tournament),votes={})
+            r.pop('_night_ballot_for',None)
+            for q in gameplayers(r):q.update(score=0,dx=0,dy=0,action=False,finished=False,alive=True,carry=None)
+        r['players'].pop(pid,None)
+    r.get('votes',{}).pop(pid,None)
+    if pid in r.get('muted',[]):r['muted'].remove(pid)
+    if r['host']==pid:
+        r['host']=next((q['id'] for q in r['players'].values() if not q.get('bot')),'')
+    if not any(not q.get('bot') for q in r['players'].values()) and not r.get('display'):
+        rooms.pop(r['code'],None);return False
+    return True
+
 def _advance_room(key,r,dt,t):
     # A lobby abandoned by every human consumes scarce room slots. An active
     # host's normal state polling keeps its lobby alive indefinitely.
     humans=[p for p in gameplayers(r) if not p.get('bot')]+([r['display']] if r.get('display') else [])
     if r['phase']=='lobby' and humans and all(t-p.get('last',t)>LOBBY_IDLE_SECONDS for p in humans):
         rooms.pop(key,None);_metric_counts['idle_lobbies_removed']+=1;return
-    for pid,p in list(r.get('spectators',{}).items()):
-        if t-p['last']>180:del r['spectators'][pid]
-    for pid,p in list(r['players'].items()):
-        if not p.get('bot') and t-p['last']>180:del r['players'][pid]
-    if r.get('display') and t-r['display']['last']>180:r.update(display=None,host='',phase='results',message='Shared screen disconnected. Create a new room.',until=0,scored=True)
-    if not any(not p.get('bot') for p in r['players'].values()) and not r.get('display'):rooms.pop(key,None);return
-    if r.get('layout')!='shared' and r['host'] not in r['players']:r['host']=next((p['id'] for p in gameplayers(r) if not p.get('bot')),next(iter(r['players']),''))
+    for p in list(r.get('spectators',{}).values()):
+        if t-p['last']>180:remove_member(r,p,'expired')
+    for p in list(r['players'].values()):
+        if not p.get('bot') and t-p['last']>180:
+            if not remove_member(r,p,'expired'):return
+    if r.get('display') and t-r['display']['last']>180:
+        remove_member(r,r['display'],'expired');return
+    if key not in rooms:return
+    if r.get('layout')!='shared':
+        host=r['players'].get(r['host'])
+        if host and not host.get('bot') and t-host.get('last',t)>30:
+            successor=next((p for p in r['players'].values() if not p.get('bot') and t-p.get('last',t)<=30),None)
+            if successor:r['host']=successor['id']
     if r['phase']=='playing':
         deadline=r['until'];r['_last_deadline']=deadline
         tick(r,dt,t);score_progress(r,t,deadline)
@@ -274,9 +318,14 @@ def advance(dt,t=None):
 def action(r,p,a):
     if r['phase']!='playing' or not p['alive'] or p['finished'] or p.get('display'):return
     t=now();deadline=r['until'];r['_last_deadline']=deadline
+    if t>=deadline:
+        tick(r,0,t);finalize(r);return
     REGISTRY[r['mode']].action(r,p,a,t)
     score_progress(r,t,deadline)
+    finalize(r)
+VALID_OPS={'create','join','spectate','leave','chat','cheer','lock_room','mute','content_pack','ready','vote_game','room_settings','add_bot','kick','transfer','configure','start','next','restart','lobby','input','cursor','action','draw_batch'}
 def api(a,source=None):
+    if not isinstance(a,dict) or not isinstance(a.get('op'),str) or a['op'] not in VALID_OPS:raise ValueError('Unknown operation')
     op=a['op'];roomcode=str(a.get('code','')).upper()
     if op in ('create','join','spectate'):
         name=str(a.get('name','')).strip()[:20]
@@ -296,6 +345,7 @@ def api(a,source=None):
         if op in ('join','spectate'):ADMISSION.join(source,bool(r),roomcode,now())
         if not r:
             ADMISSION.failed_join(source,False,roomcode,now());raise ValueError('Room code not found')
+        name=unique_name(r,name)
         if op in ('join','spectate') and r.get('locked'):raise ValueError('This room is locked')
         if op in ('join','spectate') and r.get('password') and not secrets.compare_digest(r['password'].encode(),str(a.get('password','')).encode()):
             ADMISSION.failed_join(source,True,roomcode,now());raise ValueError('Room password required or incorrect')
@@ -326,11 +376,15 @@ def api(a,source=None):
     p=auth(r,str(a.get('token','')))
     if not p:raise ValueError('Invalid session')
     p['last']=now()
+    finalize(r)
+    if op in ('input','cursor','action','draw_batch'):
+        if 'round_id' in a and a['round_id']!=r.get('round_id'):
+            raise ValueError('This action belongs to an earlier round')
+        if r['phase']=='playing' and now()>=r['until']:
+            tick(r,0,now());finalize(r)
+            raise ValueError('Round has ended')
     if op=='leave':
-        if p.get('spectator'):r.get('spectators',{}).pop(p['id'],None)
-        elif p.get('display'):
-            r.update(display=None,host='',phase='results',message='Shared screen disconnected. Create a new room.',until=0,scored=True)
-        else:del r['players'][p['id']]
+        remove_member(r,p)
     elif op=='chat':
         v7_room.add_chat(r,p,a,now())
     elif op=='cheer':
@@ -355,6 +409,9 @@ def api(a,source=None):
     elif op=='ready' and not p.get('display'):
         p['ready']=bool(a.get('ready',True))
     elif op=='vote_game':
+        if p.get('display') or p.get('spectator') or p['id'] not in r['players'] or p.get('bot'):raise ValueError('Players only')
+        if r['phase'] not in ('lobby','results'):raise ValueError('Vote between rounds')
+        if not isinstance(a.get('mode'),str) or a['mode'] not in MODES:raise ValueError('Unknown game')
         if r.get('format')=='party_night':
             if p.get('display') or p.get('spectator') or a.get('mode') not in night_options(r):raise ValueError('Vote for one of the offered Party Night games between rounds')
             r.setdefault('votes',{})[p['id']]=a['mode']
@@ -372,13 +429,7 @@ def api(a,source=None):
         tid=str(a.get('player',''));target=r['players'].get(tid) or r.get('spectators',{}).get(tid)
         if not target or tid==r['host']:raise ValueError('Invalid player')
         if op=='kick':
-            if target.get('spectator'):r.get('spectators',{}).pop(tid,None)
-            else:
-                del r['players'][tid]
-                if r['phase']=='playing':
-                    r.update(phase='lobby',data={},until=0,message='Host removed a player. Choose the next match.',tournament=None,team_result=None,scored=True)
-                    promote_queue(r)
-            if tid in r.get('muted',[]):r['muted'].remove(tid)
+            remove_member(r,target,'removed by host')
         elif not p.get('display') and not target.get('bot') and not target.get('spectator'):r['host']=target['id']
         else:raise ValueError('Cannot transfer TV display or bot')
     elif op=='configure':

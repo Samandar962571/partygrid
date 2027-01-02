@@ -423,3 +423,33 @@ body.playing #game[data-mode="draw"] #interactive button,body.playing #game[data
 .partygrid-guide a{color:var(--cyan);text-decoration:underline;text-underline-offset:3px}
 .partygrid-guide .fine{color:var(--muted)}
 body.qr-join .partygrid-guide{display:none!important}
+
+/* Keep the arena legible and controls outside the playfield on wide touch screens.
+   Portrait retains its existing below-board controls; TV controllers are unaffected. */
+@media (orientation:landscape) and (max-height:620px) and (min-width:560px){
+ body.playing.touch-device:not(.controller-mode) #game .playarea.has-movement{
+  grid-template-columns:clamp(62px,14vw,112px) minmax(0,1fr) clamp(62px,14vw,112px)!important;
+  grid-template-areas:"left board right"!important;gap:6px;
+ }
+ body.playing.touch-device:not(.controller-mode) #game .playarea.has-movement #stage{
+  grid-area:board;width:100%!important;height:100%!important;min-width:0;min-height:0;
+ }
+ body.playing.touch-device:not(.controller-mode) #game .playarea.has-movement .leftcontrol,
+ body.playing.touch-device:not(.controller-mode) #game .playarea.has-movement .rightcontrol{
+  position:static!important;width:100%!important;height:auto;align-self:end;justify-self:center;
+  max-height:100%;pointer-events:auto;
+ }
+ body.playing.touch-device:not(.controller-mode) #game .playarea.has-movement:not(.has-action){
+  grid-template-columns:clamp(62px,14vw,112px) minmax(0,1fr)!important;
+  grid-template-areas:"left board"!important;
+ }
+ body.playing.touch-device:not(.controller-mode) #game .rightcontrol{
+  flex-direction:row;flex-wrap:wrap;justify-content:center;gap:4px;
+ }
+ body.playing.touch-device:not(.controller-mode) #game .controls .primary{
+  min-width:44px;min-height:44px;max-width:100%;padding:4px;
+ }
+ body.playing.touch-device.left-handed:not(.controller-mode) #game .playarea.has-movement{
+  grid-template-areas:"right board left"!important;
+ }
+}

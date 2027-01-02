@@ -36,7 +36,16 @@ function applyDelta(old,rev,m){
 function inputDue(prev,next,elapsed,min,repeat,active){
  return (next==='0.00:0.00'&&prev!==next)||(elapsed>=min&&(prev!==next||(active&&elapsed>=repeat)));
 }
-const api={fitBoardSize,controlLayout,applyDelta,inputDue};
+// Radial dead zone and magnitude clamp preserve diagonal direction.
+function stickVector(x,y,sensitivity=1,dead=.11){
+ if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(sensitivity))return {x:0,y:0};
+ const m=Math.hypot(x,y);
+ if(m<dead||m===0)return {x:0,y:0};
+ const scale=Math.min(1/m,Math.max(0,sensitivity));
+ return {x:x*scale,y:y*scale};
+}
+function firstGamepad(pads){return Array.from(pads||[]).find(p=>p&&p.connected!==false)||null}
+const api={fitBoardSize,controlLayout,applyDelta,inputDue,stickVector,firstGamepad};
 if(typeof module==='object'&&module.exports)module.exports=api;
 if(root)root.PGCore=api;
 })(typeof window!=='undefined'?window:null);

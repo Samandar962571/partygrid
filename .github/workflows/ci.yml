@@ -32,6 +32,8 @@ jobs:
         run: |
           python build_browser_engine.py
           python scripts/build_assets.py
+      - name: Check committed generated browser assets
+        run: git diff --exit-code -- web/bundles web/sw.js web/local-engine.zip
       - name: Check modern and ES5 legacy JavaScript
         run: npm run check:js
       - name: Run game, transport, browser archive and native Canvas regressions

@@ -26,3 +26,28 @@ assert(!inputDue('0.00:0.00','1.00:0.00',10,42,120,true));
 assert(inputDue('1.00:0.00','0.00:0.00',1,42,120,false));
 assert(inputDue('1.00:0.00','1.00:0.00',120,42,120,true));
 console.log('V12 viewport fit/fill, contextual controls, delta reconstruction and input pacing PASS.');
+
+const {stickVector,firstGamepad}=require('../web/client_core.js');
+assert.deepEqual(stickVector(.02,.03),{x:0,y:0});
+const diagonal=stickVector(1,1,1.5);
+assert(Math.abs(Math.hypot(diagonal.x,diagonal.y)-1)<1e-9);
+assert.equal(diagonal.x,diagonal.y);
+assert.deepEqual(stickVector(NaN,1),{x:0,y:0});
+assert.equal(firstGamepad([null,{connected:false},{id:'second',connected:true}]).id,'second');
+console.log('Radial input and gamepad selection PASS.');
+
+// Action dispatch must not depend on optional audio/haptics being available.
+{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const app=fs.readFileSync('web/app.js','utf8');
+ const start=app.indexOf('let lastTapFeedback=0;'),end=app.indexOf('function view(v)',start);
+ assert(start>=0&&end>start);
+ for(const feedback of [undefined,()=>{throw Error('audio unavailable')}]) {
+  let sent=0;
+  const ctx={performance:{now:()=>200},S:{phase:'playing'},session:{},window:{V7UI:{tapFeedback:feedback}},
+   req:()=>{sent++;return Promise.resolve()},notice:()=>{}};
+  vm.runInNewContext(app.slice(start,end)+';send({op:"action",kind:"lifeline"})',ctx);
+  assert.equal(sent,1);
+ }
+}
+console.log('Action dispatch survives missing or failed feedback PASS.');

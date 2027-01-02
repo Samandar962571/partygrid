@@ -56,7 +56,7 @@ def _warn(stage,exc):
     # Exception text can contain data supplied by clients.
     logging.getLogger('partygrid').warning('%s',json.dumps({'event':'runtime_recovery','stage':stage,'exception':type(exc).__name__}))
 
-def loop():
+def loop(stop_event=None):
     store=None;path=os.environ.get('PARTYGRID_DB_PATH')
     if path:
         try:
@@ -64,7 +64,7 @@ def loop():
             with lock:g.rooms.update(store.load())
         except Exception as exc:_warn('checkpoint_load',exc);store=None
     last=g.now();save_at=last+8
-    while True:
+    while stop_event is None or not stop_event.is_set():
         t=g.now();checkpoint=None
         with lock:
             try:g.advance(t-last,t)
@@ -76,4 +76,11 @@ def loop():
         if checkpoint is not None:
             try:store.save(checkpoint)
             except Exception as exc:_warn('checkpoint_save',exc)
-        last=t;time.sleep(.0333)
+        last=t
+        if stop_event is None:time.sleep(.0333)
+        else:stop_event.wait(.0333)
+    if store:
+        try:
+            with lock:checkpoint=store.project(g.rooms)
+            store.save(checkpoint)
+        except Exception as exc:_warn('checkpoint_shutdown',exc)

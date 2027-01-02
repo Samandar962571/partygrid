@@ -1,7 +1,10 @@
 """Public web root resolution. Never serves Python source, secrets or repository files."""
 from pathlib import Path, PurePosixPath
 import mimetypes,os
-WEB_ROOT=Path(os.environ.get('PARTYGRID_WEB_ROOT',Path(__file__).resolve().parents[2]/'web')).resolve()
+_package = Path(__file__).resolve().parent
+_source = _package.parents[1] / 'web'
+_default = _package / '_web' if (_package / '_web' / 'index.html').is_file() else _source
+WEB_ROOT = Path(os.environ.get('PARTYGRID_WEB_ROOT', _default)).resolve()
 EXTENSIONS={'.html','.css','.js','.mjs','.png','.webp','.jpg','.jpeg','.svg','.ico','.json','.webmanifest','.woff2','.zip'}
 ROUTES={'/':'index.html','/tv':'tv.html','/tv/':'tv.html'}
 def resolve_asset(request_path):

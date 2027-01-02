@@ -27,14 +27,20 @@ try:
   def action(op,**kw):
    resp=page.request.post(url+'/api',data={**req,'op':op,**kw})
    assert resp.ok,(resp.status,resp.text())
-  def state_mode(mode):
+  def state_mode(mode, board_mode='fit'):
    page.wait_for_function("(m)=>document.body.classList.contains('playing')&&document.getElementById('game').dataset.mode===m",arg=mode,timeout=15000)
    page.wait_for_timeout(220)
    size=page.evaluate("""()=>{let b=document.getElementById('board').getBoundingClientRect(),g=document.getElementById('game').getBoundingClientRect(),st=document.getElementById('stage').getBoundingClientRect();return {mode:document.getElementById('game').dataset.mode,board:[Math.round(b.width),Math.round(b.height)],stage:[Math.round(st.width),Math.round(st.height)],viewport:[Math.round(g.width),Math.round(g.height)],movement:!document.getElementById('movement').hidden,action:!document.getElementById('action').hidden,interactive:document.getElementById('interactive').children.length,objectFit:getComputedStyle(document.getElementById('board')).objectFit,fullscreen:!!document.fullscreenElement,delta:document.getElementById('connection').textContent}}""")
    print(size,flush=True)
-   assert size['board'][0]>=size['viewport'][0]*.90,(mode,size)
-   assert size['objectFit']=='fill',size
-   assert size['board'][1]>=size['viewport'][1]*.55,(mode,size)
+   # Fit preserves the 960x540 arena; fill is an explicit preference.
+   bw,bh=size['board'];sw,sh=size['stage']
+   if board_mode=='fit':
+    scale=min(sw/960,sh/540)
+    assert abs(bw-960*scale)<=5 and abs(bh-540*scale)<=5,(mode,size)
+    assert abs(bw/bh-960/540)<.04,(mode,size)
+   else:
+    assert abs(bw-sw)<=5 and abs(bh-sh)<=5,(mode,size)
+   assert bw>0 and bh>0,(mode,size)
    return size
   # V13: open a real host Advanced panel, apply a rule, and play the new variant.
   page.locator('#rule-game').select_option('pulse')
@@ -52,7 +58,8 @@ try:
   # Original-aspect mode and back to full-width, from the real in-game settings.
   page.locator('#game-settings').click();page.locator('#arena-fit').select_option('fit');page.locator('#settings-close').click();page.wait_for_timeout(180)
   bounds=page.locator('#board').bounding_box();assert abs(bounds['width']/bounds['height']-960/540)<.04,bounds
-  page.locator('#game-settings').click();page.locator('#arena-fit').select_option('fill');page.locator('#settings-close').click();state_mode('tag')
+  page.locator('#game-settings').click();page.locator('#arena-fit').select_option('fill');page.locator('#settings-close').click();state_mode('tag','fill')
+  page.locator('#game-settings').click();page.locator('#arena-fit').select_option('fit');page.locator('#settings-close').click();state_mode('tag')
   # joystick and action buttons are reachable and within screen.
   j=page.locator('#joystick').bounding_box();assert j and j['x']>=0 and j['y']+j['height']<=size['viewport'][1]+2
   page.touchscreen.tap(j['x']+j['width']*.75,j['y']+j['height']*.5)

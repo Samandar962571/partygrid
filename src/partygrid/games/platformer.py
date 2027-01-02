@@ -13,6 +13,7 @@ def event(d,t,kind,x,y,color='#fff',name=''):
     d.setdefault('events',[]).append(dict(kind=kind,x=x,y=y,color=color,name=name,time=t))
     d['events']=d['events'][-36:]
 def spawn(p,x,y,t,cp=0):
+    p.pop('_jump_buffer_until',None)
     p.update(x=x,y=y,vx=0.,vy=0.,grounded=True,ground_id='',jumps_left=2,facing=1 if x<W/2 else -1,dash_until=0.,dash_ready=0.,drop_until=0.,jump_latch=False,checkpoint=cp,landed_time=t,finished=False,alive=True,shield_until=0.,freeze_until=0.)
 def reset_timer(d,t):
     total=random.randint(40,60);d.update(boom=t+total,countdown=total,immune=t+1.1,round=d.get('round',0)+1)
@@ -137,7 +138,10 @@ def jump(r,p,t):
         if r.get('mode')=='tag' and not p.get('grounded') and side and t>=p.get('_wall_jump_ready',0):
             p.update(vx=side*285,vy=-535,facing=side,x=clamp(p['x']+side*6,R,W-R),_wall_jump_ready=t+1.1)
             event(r['data'],t,'wall',p['x'],p['y'],p['color'])
+        if not p.get('grounded') and p.get('vy',0)>0:
+            p['_jump_buffer_until']=t+.10
         return
+    p.pop('_jump_buffer_until',None)
     p['vy']=-635 if p['jumps_left']==2 else -590;p['jumps_left']-=1;p['grounded']=False;p['ground_id']=''
     event(r['data'],t,'jump',p['x'],p['y']+R,p['color'])
 def dash(r,p,t):
@@ -191,6 +195,8 @@ def step(r,p,dt,t,delta,race=False):
         p['y']=landed['y']-R;p['vy']=0.;p['grounded']=True;p['ground_id']=landed['id'];p['jumps_left']=2
         if not was_ground:
             p['landed_time']=t;event(d,t,'land',p['x'],landed['y'],p['color'])
+        if t<=p.pop('_jump_buffer_until',-1):
+            jump(r,p,t)
         if race and 'cp'in landed and landed['cp']>p['checkpoint']:
             p['checkpoint']=landed['cp'];event(d,t,'checkpoint',p['x'],p['y'],p['color'],p['name'])
     else:p['y']=max(-R,new_y);p['ground_id']=''

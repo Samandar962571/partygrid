@@ -6,8 +6,9 @@ from aiohttp import web, WSMsgType
 from . import engine as g,runtime,__version__
 from .assets import WEB_ROOT,resolve_asset,mime
 from .qrencoder import QRCode,QRErrorCorrectLevel
-from .access import AdmissionGuard,Limited
+from .access import AdmissionGuard,Limited,TrafficBudget
 
+HTTP_BUDGET=TrafficBudget()
 LIMIT=80000
 MAX_STREAMS=96
 # Search metadata identifies the official hosted site, never a LAN/private host.
@@ -59,20 +60,26 @@ def delta_frame(previous,current,base,rev):
 def delta_empty(frame):
     return not any(frame[k] for k in ('set','remove','dataSet','dataRemove'))
 
-def metric_traffic(full,payload,delta=False):
-    with runtime.lock:g.record_traffic(len(full.encode('utf-8')),len(payload.encode('utf-8')),delta)
+def metric_traffic(full_size,payload_size,delta=False):
+    with runtime.lock:g.record_traffic(full_size,payload_size,delta)
 
 async def api_post(request):
+    source=request_source(request)
+    if not HTTP_BUDGET.allow(source):return response({'error':'Too many requests','retry':True},429)
     try:
         raw=await request.read();a=json.loads(raw)
         if len(raw)>16000 and (not isinstance(a,dict) or a.get('op')!='content_pack'):raise ValueError('Request too large')
-        return response(apply(a,request_source(request)))
+        if isinstance(a,dict) and a.get('token') and not HTTP_BUDGET.allow(source,a['token']):
+            return response({'error':'Too many requests','retry':True},429)
+        return response(apply(a,source))
     except Limited as e:return response({'error':str(e),'retry':True},429)
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as e:return response({'error':str(e) or 'Bad request'},400)
 async def api_state(request):
+    if not HTTP_BUDGET.allow(request_source(request),request.headers.get('X-Party-Token',''),'state'):
+        return response({'error':'Too many requests','retry':True},429)
     s=state(request.query.get('code','').upper(),request.headers.get('X-Party-Token',''),request.query.get('view',''),request.query.get('compact')!='1',request.host)
     if s is not None:
-        body=dumps(s);metric_traffic(body,body)
+        body=dumps(s);metric_traffic(len(body.encode('utf-8')),len(body.encode('utf-8')))
     return response(s if s else {'error':'Room or session expired'},200 if s else 404)
 async def catalog(request):return response(g.MODES)
 async def health(request):return response({'ok':True,'transport':'websocket','local_transport':'webrtc-browser','version':__version__})
@@ -123,7 +130,7 @@ async def websocket(request):
         delta_enabled=hello.get('delta')==1
         rev=1;previous=initial;last_full=time.monotonic();resync_requested=False
         first=dumps({'type':'state','state':initial,**({'rev':rev} if delta_enabled else {})})
-        await ws.send_str(first);metric_traffic(first,first)
+        await ws.send_str(first);metric_traffic(len(first.encode("utf-8")),len(first.encode("utf-8")))
         async def publish():
             nonlocal rev,previous,last_full,resync_requested
             while not ws.closed:
@@ -137,6 +144,7 @@ async def websocket(request):
                 full={'type':'state','state':s}
                 if delta_enabled:full['rev']=rev+1
                 full_payload=dumps(full);payload=full_payload;is_delta=False
+                full_size=len(full_payload.encode('utf-8'));payload_size=full_size
                 t=time.monotonic()
                 transition=any(previous.get(k)!=s.get(k) for k in ('phase','mode','round_id','spectator','controller'))
                 if delta_enabled and not transition and not resync and t-last_full<5:
@@ -144,11 +152,12 @@ async def websocket(request):
                     if delta_empty(patch):
                         continue
                     candidate=dumps(patch)
-                    if len(candidate.encode('utf-8'))<len(full_payload.encode('utf-8')):
-                        payload=candidate;is_delta=True
+                    candidate_size=len(candidate.encode('utf-8'))
+                    if candidate_size<full_size:
+                        payload=candidate;payload_size=candidate_size;is_delta=True
                 # Back-pressure: one latest snapshot at a time, no send queue.
                 await asyncio.wait_for(ws.send_str(payload),timeout=5)
-                metric_traffic(full_payload,payload,is_delta)
+                metric_traffic(full_size,payload_size,is_delta)
                 if not is_delta:last_full=t
                 rev+=1;previous=s
         publisher=asyncio.create_task(publish())
@@ -216,6 +225,7 @@ async def local_signal(request):
             try:guard.join(source,bool(room),code,time.monotonic())
             except Limited as exc:await ws.send_json({'type':'error','error':str(exc)});return ws
             if not room or room['host'].closed:
+                if room and registry.get(code) is room:registry.pop(code,None)
                 guard.failed_join(source,False,code,time.monotonic())
                 await ws.send_json({'type':'error','error':'Local room is not available. Ask the host to keep the tab open.'});return ws
             if len(room['peers'])>=16:
@@ -264,14 +274,27 @@ async def local_signal(request):
         with contextlib.suppress(Exception):await ws.close()
     return ws
 
+@web.middleware
+async def security_headers(request, handler):
+    try:
+        response = await handler(request)
+    except web.HTTPException as exc:
+        response = exc
+        response.headers.update({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'SAMEORIGIN'})
+        raise
+    if not response.prepared:
+        response.headers.update({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'SAMEORIGIN'})
+    return response
+
 def create_app():
-    app=web.Application(client_max_size=LIMIT)
+    app=web.Application(client_max_size=LIMIT, middlewares=[security_headers])
     app['streams']=set();app['stream_sources']={};app['local_signals']={};app['signal_clients']=set();app['signal_sources']={};app['signal_guard']=AdmissionGuard()
     app.router.add_post('/api',api_post);app.router.add_get('/api/state',api_state);app.router.add_get('/api/catalog',catalog);app.router.add_get('/api/qr',qr);app.router.add_get('/health',health);app.router.add_get('/metrics',metrics);app.router.add_get('/ws',websocket);app.router.add_get('/local-signal',local_signal);app.router.add_get('/robots.txt',robots);app.router.add_get('/sitemap.xml',sitemap);app.router.add_get('/{tail:.*}',static)
     return app
 def run():
-    threading.Thread(target=runtime.loop,daemon=True).start()
-    web.run_app(create_app(),host='0.0.0.0',port=int(os.getenv('PORT','8765')),access_log=None)
+    stop=threading.Event();worker=threading.Thread(target=runtime.loop,args=(stop,),daemon=True);worker.start()
+    try:web.run_app(create_app(),host='0.0.0.0',port=int(os.getenv('PORT','8765')),access_log=None)
+    finally:stop.set();worker.join(timeout=3)
 
 if __name__ == "__main__":
     run()

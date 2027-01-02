@@ -431,6 +431,7 @@ def action(r,p,a,t):
             guess=str(a.get('guess','')).strip()[:60]
             if guess:
                 if content_packs.normalize_word(guess)==content_packs.normalize_word(d['word']):
+                    if d.get('drawer') not in r['players']:return
                     d['guessed'].append(p['id']);p['score']+=5;r['players'][d['drawer']]['score']+=2;d['guesses'].append({'name':p['name'],'text':'guessed correctly!'})
                     if len(d['guessed'])==len(r['players'])-1:end(r,'Everyone guessed!')
                 else:d['guesses'].append({'name':p['name'],'text':guess+(' · Almost!' if _close_guess(guess,d['word']) else '')})
