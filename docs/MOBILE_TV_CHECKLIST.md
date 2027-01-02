@@ -2,7 +2,7 @@
 
 Use a modern Android browser and at least two devices on the same trusted Wi-Fi. Also test an older TV with /tv using online or standalone LAN.
 
-1. Launch the current deployed site, verify /health reports 14.0.0. In Chrome, refresh; allow the new service worker to update. Install PartyGrid from the browser menu if you want browser chrome hidden.
+1. Launch the current deployed site, verify /health reports 14.1.0. In Chrome, refresh; allow the new service worker to update. Install PartyGrid from the browser menu if you want browser chrome hidden.
 2. Create individual online or local room; add a second player. Start Bomb Tag. Rotate to landscape, tap fullscreen if prompted. Check that the game bitmap fills the viewport and is not confined to a central 16:9 rectangle. Change Settings → Landscape board → Fit to preserve the original aspect if desired. No part of the arena should be cropped in Fill.
 3. Verify movement joystick, Jump/Dash, and left-handed settings. Release finger, change tabs and return; movement should not get stuck.
 4. Test Chess, Pool, Bingo, Ludo, Trivia, Minesweeper, drawing and Hockey: check direct taps, long-press flag, drag hockey, drawing pen controls and no irrelevant joystick. Shared screen phones show their own cards/Bingo board, never private opponent content.
