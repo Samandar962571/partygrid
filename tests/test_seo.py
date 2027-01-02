@@ -63,7 +63,7 @@ async def verify():
             assert r.status==200 and r.headers.get('X-Robots-Tag')=='noindex'
             data=await r.json()
             if path=='/health':
-                assert data['ok'] is True and data['version']=='14.0.0'
+                assert data['ok'] is True and data['version']=='14.1.0'
             if path=='/api/catalog':
                 assert len(data)==32
         # Local/unofficial hostname must not impersonate the public sitemap.
